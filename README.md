@@ -7,7 +7,7 @@ is nothing to download after the page.
 
 ## Play
 
-The game is published at **https://reteshmani0-droid.github.io/checkmate/**.
+The game is published at **https://chess118.github.io/chess/**.
 
 To run it on this machine:
 
