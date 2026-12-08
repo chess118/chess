@@ -23,6 +23,8 @@ import {
 } from './rules.js';
 import type { BotLevel } from './bot.js';
 import type { ThemeId } from './themes.js';
+import type { PieceSetId } from './piece-art.js';
+import { PIECE_SETS } from './piece-art.js';
 
 export type Mode = 'bot' | 'friend' | 'online';
 export type Side = 'w' | 'b';
@@ -42,6 +44,8 @@ export type Config = {
 
 export type Settings = {
     theme: ThemeId;
+    /** which drawing style the men use */
+    pieces: PieceSetId;
     sound: boolean;
     coordinates: boolean;
     /** ask before resigning or leaving a game in progress */
@@ -50,6 +54,8 @@ export type Settings = {
     coach: boolean;
     /** show engine stats and an analysis button */
     debug: boolean;
+    /** promote to a queen without asking */
+    autoQueen: boolean;
 };
 
 export type Clocks = { w: number; b: number };
@@ -114,11 +120,13 @@ export const DEFAULT_CONFIG: Config = {
 
 export const DEFAULT_SETTINGS: Settings = {
     theme: 'green',
+    pieces: 'classic',
     sound: true,
     coordinates: true,
     confirm: true,
     coach: false,
     debug: false,
+    autoQueen: false,
 };
 
 function readJson<T>(key: string, fallback: T): T
@@ -146,11 +154,13 @@ export function loadSettings(): Settings
     const saved = readJson<Partial<Settings>>(SETTINGS_KEY, {});
     return {
         theme: (saved.theme ?? DEFAULT_SETTINGS.theme) as ThemeId,
+        pieces: (PIECE_SETS.some(set => set.id === saved.pieces) ? saved.pieces : DEFAULT_SETTINGS.pieces) as PieceSetId,
         sound: saved.sound !== false,
         coordinates: saved.coordinates !== false,
         confirm: saved.confirm !== false,
         coach: saved.coach === true,
         debug: saved.debug === true,
+        autoQueen: saved.autoQueen === true,
     };
 }
 

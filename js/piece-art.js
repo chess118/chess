@@ -98,8 +98,14 @@ const SHAPES = {
     wk: KING_LIGHT, wq: QUEEN_LIGHT, wr: ROOK_LIGHT, wb: BISHOP_LIGHT, wn: KNIGHT_LIGHT, wp: PAWN_LIGHT,
     bk: KING_DARK, bq: QUEEN_DARK, br: ROOK_DARK, bb: BISHOP_DARK, bn: KNIGHT_DARK, bp: PAWN_DARK,
 };
+export const PIECE_SETS = [
+    { id: 'classic', name: 'Classic' },
+    { id: 'marble', name: 'Marble' },
+    { id: 'ice', name: 'Ice' },
+    { id: 'rose', name: 'Rose' },
+];
 /** The whole `<svg>` for a piece key such as `wn` or `bk`. */
 export function pieceSvg(key) {
-    return `<svg viewBox="0 0 45 45" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">${SHAPES[key] ?? ''}</svg>`;
+    return `<svg class="pc" viewBox="0 0 45 45" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">${SHAPES[key] ?? ''}</svg>`;
 }
 export const PIECE_KEYS = Object.keys(SHAPES);

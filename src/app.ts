@@ -76,7 +76,7 @@ import { createRng } from './rng.js';
 import { makeCode, host, guest, type Connection, type NetMessage } from './net.js';
 import { LEVELS, THEMES, TIME_CONTROLS, applyTheme, themeOf } from './themes.js';
 import { Board } from './board.js';
-import { pieceSvg } from './piece-art.js';
+import { PIECE_SETS, pieceSvg } from './piece-art.js';
 import { icon, type IconName } from './icons.js';
 import { play, setSound, unlockAudio, type SfxName } from './sound.js';
 
@@ -341,10 +341,35 @@ function applySettings(): void
     applyTheme(themeOf(state.settings.theme));
     setSound(state.settings.sound);
     document.documentElement.dataset.coords = state.settings.coordinates ? 'on' : 'off';
+    document.documentElement.dataset.pieces = state.settings.pieces;
     const evalBar = document.getElementById('evalBar');
     if (evalBar) evalBar.hidden = !state.settings.coach && !state.settings.debug;
     const debug = document.getElementById('debugPanel');
     if (debug) debug.hidden = !state.settings.debug;
+}
+
+/** The four piece styles as small knight swatches. */
+function pieceRowHtml(): string
+{
+    return PIECE_SETS.map(set => `
+        <button class="piece-dot ${state.settings.pieces === set.id ? 'is-on' : ''}" data-piece="${set.id}" data-pieces="${set.id}"
+            title="${set.name}" aria-label="${set.name} pieces">${pieceSvg('wn')}</button>`).join('');
+}
+
+function wirePieceRow(root: ParentNode): void
+{
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-piece]'))
+    {
+        button.addEventListener('click', () =>
+        {
+            state.settings.pieces = button.dataset.piece as Settings['pieces'];
+            saveSettings(state.settings);
+            applySettings();
+            play('click');
+            for (const dot of document.querySelectorAll('.piece-dot'))
+                dot.classList.toggle('is-on', dot.getAttribute('data-piece') === state.settings.pieces);
+        });
+    }
 }
 
 function showScreen(screen: Screen): void
@@ -896,6 +921,13 @@ function renderHome(): void
     {
         sound.innerHTML = icon(state.settings.sound ? 'sound' : 'mute');
         sound.classList.toggle('is-off', !state.settings.sound);
+    }
+
+    const pieceRow = document.getElementById('pieceRow');
+    if (pieceRow)
+    {
+        pieceRow.innerHTML = pieceRowHtml();
+        wirePieceRow(pieceRow);
     }
 
     const saved = savedGame();
@@ -1731,7 +1763,9 @@ function onTap(sq: number): void
         const options = state.targets.filter(move => move.to === sq);
         if (options.length > 1)
         {
-            openPromotion(options);
+            const queen = state.settings.autoQueen ? options.find(move => move.promo === 'q') : null;
+            if (queen) commitMove(queen, false);
+            else openPromotion(options);
             return;
         }
         if (options.length === 1)
@@ -2287,6 +2321,10 @@ function openMenu(): void
                     </button>`).join('')}
                 </div>
             </div>
+            <div class="menu__row">
+                <span class="menu__label">Pieces</span>
+                <div class="pieces" id="menuPieces">${pieceRowHtml()}</div>
+            </div>
             <label class="menu__row">
                 <span class="menu__label">Sound</span>
                 <span class="switch switch--row">
@@ -2298,6 +2336,13 @@ function openMenu(): void
                 <span class="menu__label">Coordinates</span>
                 <span class="switch switch--row">
                     <input type="checkbox" data-coords ${settings.coordinates ? 'checked' : ''}>
+                    <span class="switch__track"><span class="switch__knob"></span></span>
+                </span>
+            </label>
+            <label class="menu__row">
+                <span class="menu__label">Queen without asking</span>
+                <span class="switch switch--row">
+                    <input type="checkbox" data-autoqueen ${settings.autoQueen ? 'checked' : ''}>
                     <span class="switch__track"><span class="switch__knob"></span></span>
                 </span>
             </label>
@@ -2355,6 +2400,12 @@ function openMenu(): void
         state.settings.coordinates = (event.target as HTMLInputElement).checked;
         saveSettings(state.settings);
         render();
+    });
+    wirePieceRow(dialog);
+    dialog.querySelector<HTMLInputElement>('[data-autoqueen]')?.addEventListener('change', event =>
+    {
+        state.settings.autoQueen = (event.target as HTMLInputElement).checked;
+        saveSettings(state.settings);
     });
     dialog.querySelector<HTMLInputElement>('[data-confirm]')?.addEventListener('change', event =>
     {

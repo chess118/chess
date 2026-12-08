@@ -273,8 +273,8 @@ button { font-family: inherit; }
 
 #botOptions { display: flex; flex-direction: column; gap: 14px; }
 
-.home__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px; }
-.themes { display: flex; gap: 8px; }
+.home__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px; flex-wrap: wrap; }
+.themes { display: flex; gap: 8px; flex-wrap: wrap; }
 .theme-dot {
     display: flex;
     width: 30px;
@@ -292,6 +292,36 @@ button { font-family: inherit; }
 .theme-dot span:last-child { border-radius: 0 6px 6px 0; }
 .theme-dot:hover { transform: translateY(-1px); }
 .theme-dot.is-on { border-color: var(--green); }
+
+/* piece styles: recolour the classic men instead of shipping a second set of drawings */
+:root { --piece-white: #fff; --piece-black: #000; --piece-stroke: #000; }
+[data-pieces="marble"] { --piece-white: #F4F0E4; --piece-black: #26282E; --piece-stroke: #14161A; }
+[data-pieces="ice"] { --piece-white: #E7F3FF; --piece-black: #2E4C66; --piece-stroke: #16324A; }
+[data-pieces="rose"] { --piece-white: #FFF0F4; --piece-black: #6E2C3E; --piece-stroke: #45151F; }
+
+.pc [fill="#fff"] { fill: var(--piece-white); }
+.pc [fill="#000"] { fill: var(--piece-black); }
+.pc [stroke="#000"] { stroke: var(--piece-stroke); }
+.pc [style*="fill:#fff"] { fill: var(--piece-white) !important; }
+.pc [style*="stroke:#000"] { stroke: var(--piece-stroke) !important; }
+
+.pieces { display: flex; gap: 6px; flex-wrap: wrap; }
+.piece-dot {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 2px;
+    border: 2px solid transparent;
+    border-radius: 9px;
+    background: var(--sq-light);
+    cursor: pointer;
+    transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.piece-dot:nth-child(even) { background: var(--sq-dark); }
+.piece-dot .pc { width: 24px; height: 24px; }
+.piece-dot:hover { transform: translateY(-1px); }
+.piece-dot.is-on { border-color: var(--green); }
 .stats { font-size: 12px; color: var(--dim); text-align: center; padding-bottom: 8px; }
 
 /* -------------------------------------------------------------------- game */

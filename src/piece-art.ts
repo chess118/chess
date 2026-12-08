@@ -112,10 +112,20 @@ const SHAPES: Record<string, string> = {
     bk: KING_DARK, bq: QUEEN_DARK, br: ROOK_DARK, bb: BISHOP_DARK, bn: KNIGHT_DARK, bp: PAWN_DARK,
 };
 
+/** The visual family for the men: Classic plus three recolours chosen in settings. */
+export type PieceSetId = 'classic' | 'marble' | 'ice' | 'rose';
+
+export const PIECE_SETS: Array<{ id: PieceSetId; name: string }> = [
+    { id: 'classic', name: 'Classic' },
+    { id: 'marble', name: 'Marble' },
+    { id: 'ice', name: 'Ice' },
+    { id: 'rose', name: 'Rose' },
+];
+
 /** The whole `<svg>` for a piece key such as `wn` or `bk`. */
 export function pieceSvg(key: string): string
 {
-    return `<svg viewBox="0 0 45 45" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">${SHAPES[key] ?? ''}</svg>`;
+    return `<svg class="pc" viewBox="0 0 45 45" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">${SHAPES[key] ?? ''}</svg>`;
 }
 
 export const PIECE_KEYS = Object.keys(SHAPES);

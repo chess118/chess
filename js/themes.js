@@ -48,6 +48,33 @@ export const THEMES = [
         hint: 'rgba(96, 168, 255, 0.55)', check: 'rgba(224, 52, 40, 0.85)',
         border: '#9C6450',
     },
+    {
+        id: 'teal', name: 'Teal',
+        light: '#E3EDEB', dark: '#5B8C85',
+        coordLight: '#5B8C85', coordDark: '#E3EDEB',
+        last: 'rgba(255, 236, 122, 0.50)', selected: 'rgba(255, 236, 122, 0.62)',
+        dot: 'rgba(14, 38, 35, 0.22)', ring: 'rgba(14, 38, 35, 0.20)',
+        hint: 'rgba(88, 176, 255, 0.55)', check: 'rgba(224, 52, 40, 0.85)',
+        border: '#426B65',
+    },
+    {
+        id: 'violet', name: 'Violet',
+        light: '#EAE3F4', dark: '#9B87C4',
+        coordLight: '#9B87C4', coordDark: '#EAE3F4',
+        last: 'rgba(255, 236, 122, 0.50)', selected: 'rgba(255, 236, 122, 0.62)',
+        dot: 'rgba(34, 24, 54, 0.22)', ring: 'rgba(34, 24, 54, 0.20)',
+        hint: 'rgba(96, 200, 255, 0.55)', check: 'rgba(228, 46, 46, 0.85)',
+        border: '#76639B',
+    },
+    {
+        id: 'sand', name: 'Sand',
+        light: '#F5E9D3', dark: '#D3B07A',
+        coordLight: '#D3B07A', coordDark: '#F5E9D3',
+        last: 'rgba(255, 226, 105, 0.55)', selected: 'rgba(255, 226, 105, 0.66)',
+        dot: 'rgba(60, 42, 16, 0.22)', ring: 'rgba(60, 42, 16, 0.20)',
+        hint: 'rgba(102, 172, 255, 0.55)', check: 'rgba(224, 52, 40, 0.85)',
+        border: '#A8874F',
+    },
 ];
 export const THEME_BY_ID = new Map(THEMES.map(t => [t.id, t]));
 export function themeOf(id) {

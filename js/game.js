@@ -5,6 +5,7 @@
  * `currentPosition(game)`. That split is what makes undo, review and saving a saved game cheap.
  */
 import { START_FEN, clonePosition, fromUci, legalMovesFrom, makeMove, outcome, positionFromFen, positionKey, positionOutcome, toSan, toUci, } from './rules.js';
+import { PIECE_SETS } from './piece-art.js';
 const SETTINGS_KEY = 'checkmate.settings.v1';
 const GAME_KEY = 'checkmate.game.v1';
 const STATS_KEY = 'checkmate.stats.v1';
@@ -17,11 +18,13 @@ export const DEFAULT_CONFIG = {
 };
 export const DEFAULT_SETTINGS = {
     theme: 'green',
+    pieces: 'classic',
     sound: true,
     coordinates: true,
     confirm: true,
     coach: false,
     debug: false,
+    autoQueen: false,
 };
 function readJson(key, fallback) {
     try {
@@ -44,11 +47,13 @@ export function loadSettings() {
     const saved = readJson(SETTINGS_KEY, {});
     return {
         theme: (saved.theme ?? DEFAULT_SETTINGS.theme),
+        pieces: (PIECE_SETS.some(set => set.id === saved.pieces) ? saved.pieces : DEFAULT_SETTINGS.pieces),
         sound: saved.sound !== false,
         coordinates: saved.coordinates !== false,
         confirm: saved.confirm !== false,
         coach: saved.coach === true,
         debug: saved.debug === true,
+        autoQueen: saved.autoQueen === true,
     };
 }
 export function saveSettings(settings) {
