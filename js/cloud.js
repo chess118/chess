@@ -7,7 +7,7 @@
  * needed and the person never has to confirm anything.
  */
 const SUPABASE_URL = 'https://pxohucqcpzfhqhcetipi.supabase.co';
-const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB4b2h1Y3FjcHpoZmhxY2V0aXBpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY0MjA4MjcsImV4cCI6MjExMTk5NjgyN30.iOPYdMsw7T3XPtWMbDUfchrqIBtGHkyCVie7Qy5JF-o';
+const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB4b2h1Y3FjcHpmaHFoY2V0aXBpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY0MjA4MjcsImV4cCI6MjExMTk5NjgyN30.iOPYdMsw7T3XPtWMbDUfchrqIBtGHkyCVie7Qy5JF-o';
 const EMAIL_DOMAIN = 'players.checkmate.app';
 let client = null;
 function makeClient() {
@@ -49,12 +49,10 @@ function emailFor(name) {
 function authMessage(message) {
     const text = message.toLowerCase();
     if (text.includes('already registered'))
-        return 'That username is taken.';
-    if (text.includes('password'))
-        return 'Use a password with at least 6 characters.';
+        return 'That name is taken. Pick another one.';
     if (text.includes('rate limit') || text.includes('security purposes'))
         return 'Too many attempts. Wait a moment and try again.';
-    return 'Could not sign in. Check the username and password.';
+    return 'Could not start online play. Check your connection and try again.';
 }
 function asProfile(row) {
     if (!row || typeof row.id !== 'string' || typeof row.username !== 'string')
@@ -86,15 +84,50 @@ export async function currentProfile() {
         return null;
     return profileById(id);
 }
-export async function signUp(username, password) {
+/** Passwords the site generated for this browser's names, so a name alone can sign back in. */
+const LOGINS_KEY = 'checkmate.logins.v1';
+function readLogins() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(LOGINS_KEY) ?? '{}');
+        return raw && typeof raw === 'object' ? raw : {};
+    }
+    catch {
+        return {};
+    }
+}
+function rememberLogin(name, password) {
+    const logins = readLogins();
+    logins[normalizeUsername(name)] = password;
+    try {
+        localStorage.setItem(LOGINS_KEY, JSON.stringify(logins));
+    }
+    catch { /* private mode */ }
+}
+function freshPassword() {
+    const uuid = globalThis.crypto?.randomUUID?.();
+    return uuid ? `${uuid}-${uuid.slice(0, 8)}` : `pw-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+/**
+ * Name-only entry. An existing name on this browser signs back in; a free name starts a player;
+ * a name somebody else already claimed on another device is refused.
+ */
+export async function enterOnline(username) {
     const name = username.trim();
     if (!validUsername(name))
-        return { error: 'Use 3–16 letters, numbers or underscores.' };
-    if (password.length < 6)
-        return { error: 'Use a password with at least 6 characters.' };
+        return { error: 'Pick a name with 3–16 letters, numbers or underscores.' };
     const sb = await ready();
+    const saved = readLogins()[normalizeUsername(name)];
+    if (saved) {
+        const { data, error } = await sb.auth.signInWithPassword({ email: emailFor(name), password: saved });
+        if (!error && data.user) {
+            const profile = await profileById(data.user.id);
+            if (profile)
+                return { profile };
+        }
+    }
     if (await findProfile(name))
-        return { error: 'That username is taken.' };
+        return { error: 'That name is taken. Pick another one.' };
+    const password = freshPassword();
     const { data, error } = await sb.auth.signUp({
         email: emailFor(name),
         password,
@@ -103,7 +136,7 @@ export async function signUp(username, password) {
     if (error)
         return { error: authMessage(error.message) };
     if (!data.user || !data.session)
-        return { error: 'Could not create the account. Try again.' };
+        return { error: 'Could not start online play. Try again.' };
     const { error: insertError } = await sb.from('profiles').insert({
         id: data.user.id,
         username: name,
@@ -111,24 +144,10 @@ export async function signUp(username, password) {
     });
     if (insertError) {
         await sb.auth.signOut();
-        return { error: insertError.code === '23505' ? 'That username is taken.' : 'Could not save your username.' };
+        return { error: insertError.code === '23505' ? 'That name is taken. Pick another one.' : 'Could not save your name.' };
     }
+    rememberLogin(name, password);
     return { profile: { id: data.user.id, username: name, rating: 800 } };
-}
-export async function signIn(username, password) {
-    const name = username.trim();
-    if (!name || !password)
-        return { error: 'Enter your username and password.' };
-    const sb = await ready();
-    const { data, error } = await sb.auth.signInWithPassword({ email: emailFor(name), password });
-    if (error || !data.user)
-        return { error: 'Wrong username or password.' };
-    const profile = await profileById(data.user.id);
-    if (!profile) {
-        await sb.auth.signOut();
-        return { error: 'That account has no player profile.' };
-    }
-    return { profile };
 }
 export async function signOut() {
     const sb = await ready();
@@ -139,7 +158,7 @@ export async function sendChallenge(target, minutes, side) {
     const { data: session } = await sb.auth.getSession();
     const me = session?.session?.user?.id;
     if (!me)
-        return { error: 'Sign in first.' };
+        return { error: 'Choose a name first.' };
     if (target.id === me)
         return { error: 'That is you.' };
     // Only one live request between the same two players.

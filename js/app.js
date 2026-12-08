@@ -9,7 +9,7 @@ import { clonePosition, fromUci, hasLegalMove, inCheck, legalMoves, legalMovesFr
 import { chooseMove, hintMove } from './bot.js';
 import { engineMove, warmEngine } from './engine.js';
 import { openingName } from './openings.js';
-import { answerChallenge, currentProfile, findProfile, joinLobby, pendingIncoming, profileById, sendChallenge, signIn, signOut, signUp, watchChallenges, } from './cloud.js';
+import { answerChallenge, currentProfile, enterOnline, findProfile, joinLobby, pendingIncoming, profileById, sendChallenge, signOut, watchChallenges, } from './cloud.js';
 import { createRng } from './rng.js';
 import { makeCode, host, guest } from './net.js';
 import { LEVELS, THEMES, TIME_CONTROLS, applyTheme, themeOf } from './themes.js';
@@ -750,7 +750,7 @@ function renderAccount() {
         return;
     const me = state.cloud.profile;
     if (!me) {
-        host.innerHTML = '<button class="btn btn--primary btn--sm" id="accountSignIn">Sign in</button>';
+        host.innerHTML = '<button class="btn btn--primary btn--sm" id="accountSignIn">Play online</button>';
         host.querySelector('#accountSignIn')?.addEventListener('click', () => openAuth());
         return;
     }
@@ -811,44 +811,36 @@ function renderOnlinePlayers() {
 }
 function openAuth() {
     const dialog = openDialog(`
-        ${dialogHeader('Play online', 'Your username is saved on Checkmate. No email needed.')}
+        ${dialogHeader('Play online', 'Pick a name — no password or email. Leave it empty to play as a guest.')}
         <div class="auth">
-            <input class="input" id="authName" type="text" maxlength="16" placeholder="Username" autocomplete="username" spellcheck="false">
-            <input class="input" id="authPass" type="password" maxlength="64" placeholder="Password (6+ characters)" autocomplete="current-password">
+            <input class="input" id="authName" type="text" maxlength="16" placeholder="Your name" autocomplete="nickname" spellcheck="false">
             <p class="auth__error" id="authError"></p>
-            <button class="btn btn--primary btn--block" id="authIn">Sign in</button>
-            <button class="btn btn--subtle btn--block" id="authUp">Create account</button>
+            <button class="btn btn--primary btn--block" id="authIn">Play</button>
             <button class="btn btn--ghost btn--block" data-close>Cancel</button>
         </div>`, { dimissible: true });
     const name = dialog.querySelector('#authName');
-    const pass = dialog.querySelector('#authPass');
     const error = dialog.querySelector('#authError');
-    const signInBtn = dialog.querySelector('#authIn');
-    const signUpBtn = dialog.querySelector('#authUp');
+    const playBtn = dialog.querySelector('#authIn');
     dialog.querySelector('[data-close]')?.addEventListener('click', () => closeDialog());
-    const run = async (mode) => {
+    const run = async () => {
         error.textContent = '';
-        signInBtn.disabled = true;
-        signUpBtn.disabled = true;
-        const result = mode === 'in'
-            ? await signIn(name.value, pass.value)
-            : await signUp(name.value, pass.value);
-        signInBtn.disabled = false;
-        signUpBtn.disabled = false;
+        playBtn.disabled = true;
+        const typed = name.value.trim() || `Guest${Math.floor(1000 + Math.random() * 9000)}`;
+        const result = await enterOnline(typed);
+        playBtn.disabled = false;
         if (result.error || !result.profile) {
-            error.textContent = result.error ?? 'Could not sign in.';
+            error.textContent = result.error ?? 'Could not start online play.';
             return;
         }
         state.cloud.profile = result.profile;
         startCloud();
         closeDialog();
         renderHome();
-        toast(`Signed in as ${result.profile.username}`);
+        toast(`Playing as ${result.profile.username}`);
     };
-    signInBtn.addEventListener('click', () => { void run('in'); });
-    signUpBtn.addEventListener('click', () => { void run('up'); });
-    pass.addEventListener('keydown', event => { if (event.key === 'Enter')
-        void run('in'); });
+    playBtn.addEventListener('click', () => { void run(); });
+    name.addEventListener('keydown', event => { if (event.key === 'Enter')
+        void run(); });
     name.focus();
 }
 async function doSignOut() {
