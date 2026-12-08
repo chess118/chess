@@ -59,12 +59,12 @@ import { engineMove, warmEngine } from './engine.js';
 import { openingName } from './openings.js';
 import {
     answerChallenge,
-    currentProfile,
     enterOnline,
     findProfile,
     joinLobby,
     pendingIncoming,
     profileById,
+    restoreSession,
     sendChallenge,
     signOut,
     watchChallenges,
@@ -1059,7 +1059,7 @@ async function initCloud(): Promise<void>
 {
     try
     {
-        const profile = await currentProfile();
+        const profile = await restoreSession();
         state.cloud.profile = profile;
         if (profile) startCloud();
     }

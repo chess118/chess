@@ -9,7 +9,7 @@ import { clonePosition, fromUci, hasLegalMove, inCheck, legalMoves, legalMovesFr
 import { chooseMove, hintMove } from './bot.js';
 import { engineMove, warmEngine } from './engine.js';
 import { openingName } from './openings.js';
-import { answerChallenge, currentProfile, enterOnline, findProfile, joinLobby, pendingIncoming, profileById, sendChallenge, signOut, watchChallenges, } from './cloud.js';
+import { answerChallenge, enterOnline, findProfile, joinLobby, pendingIncoming, profileById, restoreSession, sendChallenge, signOut, watchChallenges, } from './cloud.js';
 import { createRng } from './rng.js';
 import { makeCode, host, guest } from './net.js';
 import { LEVELS, THEMES, TIME_CONTROLS, applyTheme, themeOf } from './themes.js';
@@ -862,7 +862,7 @@ async function doSignOut() {
 }
 async function initCloud() {
     try {
-        const profile = await currentProfile();
+        const profile = await restoreSession();
         state.cloud.profile = profile;
         if (profile)
             startCloud();

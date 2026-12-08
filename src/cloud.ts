@@ -120,6 +120,9 @@ export async function currentProfile(): Promise<Profile | null>
 
 /** Passwords the site generated for this browser's names, so a name alone can sign back in. */
 const LOGINS_KEY = 'checkmate.logins.v1';
+/** The name to bring back on the next visit, and the one the player signed out of. */
+const LAST_KEY = 'checkmate.lastname.v1';
+const SIGNED_OUT_KEY = 'checkmate.signedout.v1';
 
 function readLogins(): Record<string, string>
 {
@@ -157,6 +160,12 @@ export async function enterOnline(username: string): Promise<{ profile?: Profile
     if (!validUsername(name)) return { error: 'Pick a name with 3–16 letters, numbers or underscores.' };
 
     const sb = await ready();
+    try
+    {
+        localStorage.removeItem(SIGNED_OUT_KEY);
+        localStorage.setItem(LAST_KEY, normalizeUsername(name));
+    }
+    catch { /* private mode */ }
     const saved = readLogins()[normalizeUsername(name)];
     if (saved)
     {
@@ -195,8 +204,26 @@ export async function enterOnline(username: string): Promise<{ profile?: Profile
 
 export async function signOut(): Promise<void>
 {
+    const me = await currentProfile();
     const sb = await ready();
     await sb.auth.signOut();
+    if (me) try { localStorage.setItem(SIGNED_OUT_KEY, normalizeUsername(me.username)); } catch { /* private mode */ }
+}
+
+/** Bring back the name this browser used last, so online play never asks again. */
+export async function restoreSession(): Promise<Profile | null>
+{
+    const me = await currentProfile();
+    if (me)
+    {
+        try { localStorage.setItem(LAST_KEY, normalizeUsername(me.username)); } catch { /* private mode */ }
+        return me;
+    }
+    const last = localStorage.getItem(LAST_KEY);
+    if (!last || last === localStorage.getItem(SIGNED_OUT_KEY)) return null;
+    if (!readLogins()[last]) return null;
+    const { profile } = await enterOnline(last);
+    return profile ?? null;
 }
 
 export async function sendChallenge(target: Profile, minutes: number, side: 'w' | 'b'): Promise<{ challenge?: Challenge; error?: string }>
