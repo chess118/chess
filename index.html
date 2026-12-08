@@ -3,8 +3,8 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#302E2B">
-    <meta name="description" content="Checkmate — play chess against a friend on this device or online, or against a bot at four strengths.">
+    <meta name="theme-color" content="#312e2b">
+    <meta name="description" content="Checkmate — play chess online against real players or take on Stockfish at eight levels.">
     <title>Checkmate — play chess</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2381B64C'/%3E%3Ctext x='32' y='47' font-size='42' text-anchor='middle' fill='%23142109'%3E%E2%99%9E%3C/text%3E%3C/svg%3E">
     <link rel="stylesheet" href="style.css">
@@ -14,32 +14,43 @@
 
     <!-- ---------------------------------------------------------------- home -->
     <section class="screen screen--home" id="homeScreen">
+        <header class="topbar">
+            <div class="topbar__brand">
+                <span class="topbar__mark" id="brandMark"></span>
+                <span class="topbar__name">Checkmate</span>
+            </div>
+            <nav class="topbar__nav" aria-label="Site">
+                <span class="topbar__tab is-on">Play</span>
+                <span class="topbar__tab">Learn</span>
+                <span class="topbar__tab">Watch</span>
+            </nav>
+            <div class="topbar__account" id="accountArea"></div>
+        </header>
+
         <div class="home">
-            <header class="brand">
-                <div class="brand__mark" id="brandMark"></div>
-                <div class="brand__text">
-                    <h1>Checkmate</h1>
-                    <p>Play a friend here, online, or take on the bot.</p>
-                </div>
-            </header>
+            <div class="home__intro">
+                <h1>Play Chess</h1>
+                <p>Challenge players online, or take on Stockfish at any level.</p>
+            </div>
 
-            <div class="card">
-                <div class="field">
-                    <span class="label">Opponent</span>
-                    <div class="seg" id="modeSeg" role="tablist" aria-label="Opponent">
-                        <button class="seg__item" data-mode="bot" role="tab">Bot</button>
-                        <button class="seg__item" data-mode="friend" role="tab">A friend</button>
-                        <button class="seg__item" data-mode="online" role="tab">Online</button>
+            <div class="home__grid">
+                <section class="card playcard">
+                    <div class="playcard__head">
+                        <div class="playcard__art playcard__art--bot">&#9823;</div>
+                        <div>
+                            <h2>Play Computer</h2>
+                            <p>Stockfish 16 &middot; eight levels</p>
+                        </div>
                     </div>
-                </div>
 
-                <div id="botOptions">
-                    <div class="levels" id="levelCards"></div>
-                    <div class="field">
-                        <span class="label">Engine strength</span>
+                    <div class="levelbox">
+                        <div class="levelbox__top">
+                            <strong id="levelValue">Level 2</strong>
+                            <span id="levelElo">~900 Elo</span>
+                        </div>
                         <input type="range" id="levelSlider" min="1" max="8" step="1" value="2" class="slider">
                         <div class="slider__labels">
-                            <span>Pawn</span><span>Knight</span><span>Bishop</span><span>Rook</span><span>Queen</span><span>King</span><span>Master</span><span>GM</span>
+                            <span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span>
                         </div>
                     </div>
 
@@ -51,42 +62,59 @@
                             <button class="seg__item" data-side="b" role="tab">Black</button>
                         </div>
                     </div>
-                </div>
 
-                <div id="friendOptions" hidden>
-                    <label class="switch">
-                        <input type="checkbox" id="autoFlipSwitch">
-                        <span class="switch__track"><span class="switch__knob"></span></span>
-                        <span class="switch__text">Turn the board for each player</span>
-                    </label>
-                </div>
-
-                <div id="onlineOptions" hidden>
-                    <p class="online__hint">Create a game and share the code, or join one a friend sent you.</p>
-                    <div class="online__actions">
-                        <button class="btn btn--primary" id="createGameBtn">Create a game</button>
-                        <button class="btn btn--subtle" id="joinGameBtn">Join a game</button>
+                    <div class="field">
+                        <span class="label">Time</span>
+                        <div class="chips" id="timeChips"></div>
                     </div>
-                </div>
 
-                <div class="field">
-                    <span class="label">Time</span>
-                    <div class="chips" id="timeChips"></div>
-                </div>
+                    <button class="btn btn--primary btn--block btn--lg" id="startBtn">Play</button>
+                </section>
 
-                <button class="btn btn--primary btn--block btn--lg" id="startBtn">Play</button>
-                <button class="btn btn--subtle btn--block" id="resumeBtn" hidden></button>
+                <section class="card playcard">
+                    <div class="playcard__head">
+                        <div class="playcard__art playcard__art--online">&#9822;</div>
+                        <div>
+                            <h2>Play Online</h2>
+                            <p>Real players, real ratings</p>
+                        </div>
+                    </div>
+
+                    <div id="onlineSignedOut" class="online__signout">
+                        <p>Create a username, then challenge anyone who is online. They get your request and can accept it.</p>
+                        <button class="btn btn--primary btn--block" id="signInBtn">Sign in or create account</button>
+                    </div>
+
+                    <div id="onlineSignedIn" hidden>
+                        <div class="me" id="profileChip"></div>
+
+                        <div class="online__actions">
+                            <button class="btn btn--subtle btn--sm" id="createGameBtn">New link game</button>
+                            <button class="btn btn--ghost btn--sm" id="joinLinkBtn">Join with code</button>
+                        </div>
+
+                        <div class="players">
+                            <div class="players__head">
+                                <span class="label">Players online</span>
+                                <span class="players__count" id="playersCount"></span>
+                            </div>
+                            <div id="playersList" class="players__list"></div>
+                        </div>
+
+                        <div class="challengebox">
+                            <input class="input" id="challengeName" type="text" maxlength="16" placeholder="Challenge by username" autocomplete="off" spellcheck="false">
+                            <button class="btn btn--primary btn--sm" id="challengeBtn">Challenge</button>
+                        </div>
+                    </div>
+                </section>
             </div>
 
-            <div class="card card--friends">
-                <div class="friends__head">
-                    <div>
-                        <span class="label">Friends</span>
-                        <p class="friends__sub">Start a game here or send them an invite.</p>
-                    </div>
-                    <button class="btn btn--subtle btn--sm" id="addFriendBtn">Add friend</button>
+            <div class="card card--resume" id="resumeCard" hidden>
+                <div>
+                    <span class="label">In progress</span>
+                    <p id="resumeText"></p>
                 </div>
-                <div class="friends" id="friendsList"></div>
+                <button class="btn btn--primary btn--sm" id="resumeBtn">Continue</button>
             </div>
 
             <footer class="home__foot">
@@ -109,49 +137,56 @@
             <button class="iconbtn" id="menuBtn" aria-label="Game settings"></button>
         </header>
 
-        <div class="arena">
-            <div class="seat-slot" id="seatTop"></div>
-            <div class="boardwrap" id="boardHost"></div>
-            <div class="seat-slot" id="seatBottom"></div>
-        </div>
-
-        <div class="panel">
-            <div class="controls">
-                <button class="ctl" id="undoBtn"><span>Undo</span></button>
-                <button class="ctl" id="hintBtn"><span>Hint</span></button>
-                <button class="ctl" id="flipBtn"><span>Flip</span></button>
-                <button class="ctl" id="resignBtn"><span>Resign</span></button>
+        <div class="game-layout">
+            <div class="game-main">
+                <div class="seat-slot" id="seatTop"></div>
+                <div class="boardwrap" id="boardHost"></div>
+                <div class="seat-slot" id="seatBottom"></div>
             </div>
 
-            <div class="reviewbar" id="reviewBar" hidden>
-                <button class="iconbtn iconbtn--sm" id="reviewBack" aria-label="Previous move"></button>
-                <span class="reviewbar__text" id="reviewText"></span>
-                <button class="iconbtn iconbtn--sm" id="reviewNext" aria-label="Next move"></button>
-                <button class="btn btn--subtle btn--sm" id="reviewLive">Live</button>
-            </div>
+            <aside class="gameside">
+                <div class="gameside__head">
+                    <span class="gameside__tab is-on">Moves</span>
+                </div>
 
-            <div class="evalgraph evalgraph--mini" id="reviewGraph" hidden></div>
+                <div class="moves">
+                    <ol class="moves__list" id="moveList"></ol>
+                </div>
 
-            <div class="reviewhud" id="reviewHud" hidden></div>
+                <div class="resultbanner" id="resultBanner" hidden></div>
 
-            <div class="resultbanner" id="resultBanner" hidden></div>
+                <div class="reviewbar" id="reviewBar" hidden>
+                    <button class="iconbtn iconbtn--sm" id="reviewBack" aria-label="Previous move"></button>
+                    <span class="reviewbar__text" id="reviewText"></span>
+                    <button class="iconbtn iconbtn--sm" id="reviewNext" aria-label="Next move"></button>
+                    <button class="btn btn--subtle btn--sm" id="reviewLive">Live</button>
+                </div>
 
-            <div class="evalbar" id="evalBar" hidden>
-                <div class="evalbar__fill" id="evalFill"></div>
-                <span class="evalbar__label" id="evalLabel">0.0</span>
-            </div>
+                <div class="evalgraph evalgraph--mini" id="reviewGraph" hidden></div>
+                <div class="reviewhud" id="reviewHud" hidden></div>
 
-            <div class="debug" id="debugPanel" hidden>
-                <div><b>depth</b> <span id="dbgDepth">-</span></div>
-                <div><b>nodes</b> <span id="dbgNodes">-</span></div>
-                <div><b>score</b> <span id="dbgScore">-</span></div>
-                <div><b>ms</b> <span id="dbgMs">-</span></div>
-                <button class="btn btn--subtle btn--sm" id="analyzeBtn">Analyze</button>
-            </div>
+                <div class="evalbar" id="evalBar" hidden>
+                    <div class="evalbar__fill" id="evalFill"></div>
+                    <span class="evalbar__label" id="evalLabel">0.0</span>
+                </div>
 
-            <div class="moves">
-                <ol class="moves__list" id="moveList"></ol>
-            </div>
+                <div class="controls">
+                    <button class="ctl" id="undoBtn"><span>Undo</span></button>
+                    <button class="ctl" id="hintBtn"><span>Hint</span></button>
+                    <button class="ctl" id="flipBtn"><span>Flip</span></button>
+                    <button class="ctl" id="resignBtn"><span>Resign</span></button>
+                </div>
+
+                <button class="btn btn--primary btn--block" id="gameReviewBtn">Game review</button>
+
+                <div class="debug" id="debugPanel" hidden>
+                    <div><b>depth</b> <span id="dbgDepth">-</span></div>
+                    <div><b>nodes</b> <span id="dbgNodes">-</span></div>
+                    <div><b>score</b> <span id="dbgScore">-</span></div>
+                    <div><b>ms</b> <span id="dbgMs">-</span></div>
+                    <button class="btn btn--subtle btn--sm" id="analyzeBtn">Analyze</button>
+                </div>
+            </aside>
         </div>
     </section>
 
@@ -159,6 +194,7 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+    <script src="vendor/supabase.js" defer></script>
     <script type="module" src="js/app.js"></script>
 </body>
 </html>

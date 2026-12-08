@@ -1,0 +1,343 @@
+/**
+ * The standalone game review page.
+ *
+ * The game screen stores a finished game in localStorage and sends the browser here. This page
+ * rebuilds it, runs the engine over every move and grades each one, without the game screen's
+ * state or dialogs.
+ */
+import { Board } from './board.js';
+import { applyMove, createGame, currentPosition } from './game.js';
+import { fromUci, inCheck } from './rules.js';
+import { analyzeGameData } from './review.js';
+import { applyTheme, themeOf } from './themes.js';
+import { pieceSvg } from './piece-art.js';
+const REVIEW_KEY = 'checkmate.review.v1';
+const SETTINGS_KEY = 'checkmate.settings.v1';
+const GRADE_MARK = {
+    brilliant: '!!', great: '!', best: '★', excellent: '✓', good: '·', book: '',
+    inaccuracy: '?!', mistake: '?', miss: '×', blunder: '??',
+};
+const GRADE_NAME = {
+    brilliant: 'Brilliant', great: 'Great', best: 'Best', excellent: 'Excellent', good: 'Good',
+    book: 'Book', inaccuracy: 'Inaccuracy', mistake: 'Mistake', miss: 'Miss', blunder: 'Blunder',
+};
+const $ = (id) => document.getElementById(id);
+let game = null;
+let stored = null;
+let index = 0;
+let flipped = false;
+let board = null;
+let analysis = null;
+function load() {
+    try {
+        const raw = localStorage.getItem(REVIEW_KEY);
+        if (!raw)
+            return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !Array.isArray(parsed.moves) || typeof parsed.startFen !== 'string')
+            return null;
+        return parsed;
+    }
+    catch {
+        return null;
+    }
+}
+function buildGame(data) {
+    let built;
+    try {
+        built = createGame(data.config, data.startFen, data.human);
+    }
+    catch {
+        return null;
+    }
+    for (const uci of data.moves) {
+        const move = fromUci(currentPosition(built), uci);
+        if (!move)
+            return null;
+        applyMove(built, move);
+    }
+    built.flipped = !!data.flipped;
+    return built;
+}
+function readSettings() {
+    try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return { theme: themeOf(parsed.theme ?? 'green'), coordinates: parsed.coordinates !== false };
+    }
+    catch {
+        return { theme: themeOf('green'), coordinates: true };
+    }
+}
+function viewAt(at) {
+    if (!game)
+        throw new Error('no game');
+    if (at < 0)
+        return { pos: game.startPos, ids: game.startIds, last: null };
+    const ply = game.plies[at];
+    return { pos: ply.pos, ids: ply.ids, last: ply.move };
+}
+function kingSquare(pos) {
+    for (let sq = 0; sq < 64; sq++) {
+        const piece = pos.board[sq];
+        if (piece && piece.t === 'k' && piece.c === pos.turn)
+            return sq;
+    }
+    return null;
+}
+function bestArrow(at) {
+    if (!game)
+        return null;
+    const review = game.plies[at]?.review;
+    if (!review?.bestUci)
+        return null;
+    const before = at === 0 ? game.startPos : game.plies[at - 1].pos;
+    const move = fromUci(before, review.bestUci);
+    return move ? { from: move.from, to: move.to } : null;
+}
+function drawBoard() {
+    if (!board || !game)
+        return;
+    const settings = readSettings();
+    const view = viewAt(index);
+    const check = inCheck(view.pos) ? kingSquare(view.pos) : null;
+    board.draw({
+        pos: view.pos,
+        ids: view.ids,
+        flipped,
+        last: view.last,
+        selected: null,
+        targets: [],
+        check,
+        hint: null,
+        arrow: bestArrow(index),
+        premove: null,
+        userArrow: null,
+        theme: settings.theme,
+        coordinates: settings.coordinates,
+        interactive: false,
+    });
+    renderCounter();
+    renderMoveList();
+}
+function sideLabel(side) {
+    if (!game || !stored)
+        return side === 'w' ? 'White' : 'Black';
+    if (side === stored.human)
+        return 'You';
+    if (stored.config.mode === 'bot')
+        return `Computer · Level ${stored.config.level}`;
+    return 'Opponent';
+}
+function renderSeats() {
+    if (!game || !stored)
+        return;
+    const topSide = flipped ? stored.human : (stored.human === 'w' ? 'b' : 'w');
+    const bottomSide = flipped ? (stored.human === 'w' ? 'b' : 'w') : stored.human;
+    $('rvTop').innerHTML = seat(topSide);
+    $('rvBottom').innerHTML = seat(bottomSide);
+}
+function seat(side) {
+    return `<span class="rv__avatar">${side === 'w' ? '♔' : '♚'}</span>
+        <span class="rv__name">${sideLabel(side)}</span>
+        <span class="rv__side">${side === 'w' ? 'White' : 'Black'}</span>`;
+}
+function renderCounter() {
+    if (!game)
+        return;
+    const total = game.plies.length;
+    const shown = index + 1;
+    $('rvCounter').textContent = `${shown} / ${total}`;
+}
+function moveNumber(at) {
+    return `${Math.floor(at / 2) + 1}${at % 2 === 0 ? '.' : '…'}`;
+}
+function renderMoveList() {
+    if (!game)
+        return;
+    const list = $('rvMoves');
+    if (!game.plies.length) {
+        list.innerHTML = '<li class="rv__emptymoves">No moves were played.</li>';
+        return;
+    }
+    const rows = [];
+    for (let i = 0; i < game.plies.length; i += 2) {
+        const white = game.plies[i];
+        const black = game.plies[i + 1];
+        rows.push(`<li class="moverow">
+            <span class="moverow__num">${i / 2 + 1}.</span>
+            ${moveCell(white, i)}
+            ${black ? moveCell(black, i + 1) : '<span class="san san--empty"></span>'}
+        </li>`);
+    }
+    list.innerHTML = rows.join('');
+    for (const button of list.querySelectorAll('.san[data-ply]')) {
+        button.addEventListener('click', () => { index = Number(button.dataset.ply); drawBoard(); });
+    }
+    const active = list.querySelector('.san--active');
+    active?.scrollIntoView({ block: 'nearest' });
+}
+function moveCell(ply, at) {
+    const review = ply.review;
+    const marked = review && review.grade !== 'good' ? review : null;
+    const cls = marked ? ` san--${marked.grade}` : '';
+    const mark = marked ? `<span class="san__mark">${GRADE_MARK[marked.grade]}</span>` : '';
+    const title = review
+        ? `${GRADE_NAME[review.grade]} · ${evalText(review.eval)} · ${Math.round(review.accuracy)}% accurate${review.best ? ` · best was ${review.best}` : ''}`
+        : '';
+    return `<button class="san${cls} ${index === at ? 'san--active' : ''}" data-ply="${at}"${title ? ` title="${title}"` : ''}>${ply.san}${mark}</button>`;
+}
+function evalText(cp) {
+    if (Math.abs(cp) >= 90000)
+        return cp > 0 ? 'Mate for White' : 'Mate for Black';
+    const pawns = Math.max(-99, Math.min(99, cp / 100));
+    return `${pawns >= 0 ? '+' : ''}${pawns.toFixed(1)}`;
+}
+function renderResult() {
+    if (!stored)
+        return;
+    const outcome = stored.outcome;
+    if (!outcome) {
+        $('rvResult').textContent = stored.done ? 'Game over' : 'Unfinished game';
+        return;
+    }
+    const humanWon = outcome.winner === stored.human;
+    const who = outcome.winner ? `${sideLabel(outcome.winner)} won` : 'Draw';
+    $('rvResult').textContent = `${who} · ${outcome.title}${outcome.detail ? ` · ${outcome.detail}` : ''}`;
+    $('rvResult').classList.toggle('is-win', humanWon);
+    $('rvResult').classList.toggle('is-loss', !!outcome.winner && !humanWon);
+}
+function renderAccuracy() {
+    const host = $('rvAccuracy');
+    if (!analysis) {
+        host.innerHTML = '<p class="rv__pending">Analysis runs in your browser. This can take a moment.</p>';
+        return;
+    }
+    const side = (s) => {
+        const percent = analysis.accuracy[s];
+        const count = analysis.tally[s];
+        const grades = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder']
+            .filter(g => count[g] > 0)
+            .map(g => `<span class="rv__pill rv__pill--${g}">${GRADE_NAME[g]} ${count[g]}</span>`)
+            .join('');
+        return `<div class="rv__accrow">
+            <div class="rv__accside">
+                <span>${sideLabel(s)}</span>
+                <b>${percent}%</b>
+            </div>
+            <div class="rv__accbar"><i style="width:${percent}%"></i></div>
+            <div class="rv__pills">${grades}</div>
+        </div>`;
+    };
+    host.innerHTML = side('w') + side('b');
+}
+function renderMoments() {
+    const host = $('rvMoments');
+    if (!analysis) {
+        host.innerHTML = '';
+        return;
+    }
+    const worst = analysis.worst.slice(0, 8);
+    if (!worst.length) {
+        host.innerHTML = '<p class="rv__pending">No serious mistakes. Clean game.</p>';
+        return;
+    }
+    host.innerHTML = worst.map(entry => `
+        <button class="rv__moment" data-ply="${entry.ply}">
+            <span class="rv__momentmove">${moveNumber(entry.ply)} ${entry.san}</span>
+            <span class="rv__momentgrade rv__pill--${entry.grade}">${GRADE_NAME[entry.grade]}</span>
+            <span class="rv__momentbest">${entry.best ? `best was ${entry.best}` : ''}</span>
+        </button>`).join('');
+    for (const button of host.querySelectorAll('[data-ply]')) {
+        button.addEventListener('click', () => { index = Number(button.dataset.ply); drawBoard(); });
+    }
+}
+async function runAnalysis() {
+    if (!game)
+        return;
+    if (!game.plies.length) {
+        renderAccuracy();
+        renderMoments();
+        return;
+    }
+    $('rvProgress').hidden = false;
+    const bar = $('rvProgressBar');
+    const text = $('rvProgressText');
+    try {
+        analysis = await analyzeGameData(game, (done, total) => {
+            bar.style.width = `${Math.round((done / Math.max(1, total)) * 100)}%`;
+            text.textContent = `Move ${done} of ${total}`;
+        });
+    }
+    catch {
+        text.textContent = 'The engine could not finish. Showing the game without grades.';
+    }
+    $('rvProgress').hidden = true;
+    renderAccuracy();
+    renderMoments();
+    renderMoveList();
+}
+function bind() {
+    $('rvFirst').textContent = '«';
+    $('rvPrev').textContent = '‹';
+    $('rvNext').textContent = '›';
+    $('rvLast').textContent = '»';
+    $('rvFirst').addEventListener('click', () => { index = -1; drawBoard(); });
+    $('rvPrev').addEventListener('click', () => { index = Math.max(-1, index - 1); drawBoard(); });
+    $('rvNext').addEventListener('click', () => { if (game) {
+        index = Math.min(game.plies.length - 1, index + 1);
+        drawBoard();
+    } });
+    $('rvLast').addEventListener('click', () => { if (game) {
+        index = game.plies.length - 1;
+        drawBoard();
+    } });
+    $('rvFlip').addEventListener('click', () => { flipped = !flipped; renderSeats(); drawBoard(); });
+    window.addEventListener('keydown', event => {
+        if (!game)
+            return;
+        if (event.key === 'ArrowLeft') {
+            index = Math.max(-1, index - 1);
+            drawBoard();
+            event.preventDefault();
+        }
+        if (event.key === 'ArrowRight') {
+            index = Math.min(game.plies.length - 1, index + 1);
+            drawBoard();
+            event.preventDefault();
+        }
+    });
+}
+function start() {
+    stored = load();
+    if (!stored) {
+        $('rvEmpty').hidden = false;
+        return;
+    }
+    game = buildGame(stored);
+    if (!game) {
+        $('rvEmpty').hidden = false;
+        return;
+    }
+    const settings = readSettings();
+    applyTheme(settings.theme);
+    $('brandMark').innerHTML = pieceSvg('wn');
+    index = game.plies.length - 1;
+    flipped = game.flipped;
+    board = new Board({
+        canPick: () => false,
+        onTap: () => { },
+        onDrop: () => { },
+        onArrow: () => { },
+    });
+    $('rvBoard').append(board.el);
+    $('reviewRoot').hidden = false;
+    renderSeats();
+    renderResult();
+    bind();
+    drawBoard();
+    renderAccuracy();
+    renderMoments();
+    void runAnalysis();
+}
+start();

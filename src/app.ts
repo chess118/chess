@@ -23,7 +23,6 @@ import {
     isHumanTurn,
     lastMove,
     loadConfig,
-    loadFriends,
     loadSettings,
     loadStats,
     recordResult,
@@ -31,7 +30,6 @@ import {
     restoreGame,
     saveConfig,
     saveGame,
-    saveFriends,
     saveSettings,
     savedGame,
     toPgn,
@@ -56,9 +54,25 @@ import {
     toSan,
     toUci,
 } from './rules.js';
-import { chooseMove, hintMove, scoreMoves, type BotLevel } from './bot.js';
+import { chooseMove, hintMove, type BotLevel } from './bot.js';
 import { engineMove, warmEngine } from './engine.js';
-import { accuracyFor, gradeMove, offeredSacrifice } from './review.js';
+import { openingName } from './openings.js';
+import {
+    answerChallenge,
+    currentProfile,
+    findProfile,
+    joinLobby,
+    pendingIncoming,
+    profileById,
+    sendChallenge,
+    signIn,
+    signOut,
+    signUp,
+    watchChallenges,
+    type Challenge,
+    type OnlinePlayer,
+    type Profile,
+} from './cloud.js';
 import { createRng } from './rng.js';
 import { makeCode, host, guest, type Connection, type NetMessage } from './net.js';
 import { LEVELS, THEMES, TIME_CONTROLS, applyTheme, themeOf } from './themes.js';
@@ -97,7 +111,17 @@ const state = {
     premove: null as { from: number; to: number; san: string } | null,
     /** an arrow the player drew on the board */
     userArrow: null as { from: number; to: number } | null,
-    friends: loadFriends(),
+    /** Supabase account, online players and the request being shown */
+    cloud: {
+        profile: null as Profile | null,
+        players: [] as OnlinePlayer[],
+        incoming: [] as Challenge[],
+        outgoing: null as Challenge | null,
+        outgoingName: '',
+        stopChallenges: null as (() => void) | null,
+        stopLobby: null as (() => void) | null,
+        loaded: false,
+    },
     /** online-play state */
     online: {
         role: null as 'host' | 'guest' | null,
@@ -106,6 +130,7 @@ const state = {
         handle: null as { peer: any; cancel: () => void } | null,
         disconnected: false,
         waiting: false,
+        opponentName: '' as string,
     },
 };
 
@@ -268,57 +293,6 @@ function canPremove(): boolean
 
 const sideName = (side: Side): string => (side === 'w' ? 'White' : 'Black');
 
-/* ------------------------------------------------------------------ openings */
-const OPENINGS: Array<{ moves: string[]; name: string }> = [
-    { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5'], name: 'Ruy Lopez' },
-    { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6'], name: 'Ruy Lopez, Morphy Defense' },
-    { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'], name: 'Italian Game' },
-    { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5'], name: 'Giuoco Piano' },
-    { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6'], name: 'Two Knights Defense' },
-    { moves: ['e4', 'e5', 'Nf3', 'Nc6', 'd4'], name: 'Scotch Game' },
-    { moves: ['e4', 'e5', 'Nf3', 'Nf6'], name: 'Petrov Defense' },
-    { moves: ['e4', 'e5', 'f4'], name: 'King\'s Gambit' },
-    { moves: ['e4', 'c5'], name: 'Sicilian Defense' },
-    { moves: ['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6'], name: 'Sicilian, Najdorf' },
-    { moves: ['e4', 'c5', 'Nf3', 'Nc6', 'd4', 'cxd4', 'Nxd4'], name: 'Sicilian, Open' },
-    { moves: ['e4', 'e6'], name: 'French Defense' },
-    { moves: ['e4', 'c6'], name: 'Caro-Kann Defense' },
-    { moves: ['e4', 'd5'], name: 'Scandinavian Defense' },
-    { moves: ['e4', 'd6'], name: 'Pirc Defense' },
-    { moves: ['e4', 'g6'], name: 'Modern Defense' },
-    { moves: ['d4', 'd5', 'c4'], name: 'Queen\'s Gambit' },
-    { moves: ['d4', 'd5', 'c4', 'dxc4'], name: 'Queen\'s Gambit Accepted' },
-    { moves: ['d4', 'd5', 'c4', 'e6'], name: 'Queen\'s Gambit Declined' },
-    { moves: ['d4', 'd5', 'c4', 'c6'], name: 'Slav Defense' },
-    { moves: ['d4', 'Nf6', 'c4', 'g6'], name: 'King\'s Indian Defense' },
-    { moves: ['d4', 'Nf6', 'c4', 'e6', 'Nc3', 'Bb4'], name: 'Nimzo-Indian Defense' },
-    { moves: ['d4', 'Nf6', 'c4', 'e6', 'g3'], name: 'Catalan Opening' },
-    { moves: ['d4', 'Nf6', 'c4', 'c5'], name: "Benoni Defense" },
-    { moves: ['Nf3'], name: 'Reti Opening' },
-    { moves: ['c4'], name: 'English Opening' },
-    { moves: ['g3'], name: 'King\'s Fianchetto' },
-    { moves: ['b3'], name: 'Larsen Opening' },
-];
-
-function openingName(game: Game): string | null
-{
-    if (!game.plies.length) return null;
-    const sans = game.plies.map(p => p.san);
-    let best: string | null = null;
-    let bestLen = 0;
-    for (const opening of OPENINGS)
-    {
-        if (opening.moves.length > sans.length) continue;
-        if (opening.moves.length <= bestLen) continue;
-        let ok = true;
-        for (let i = 0; i < opening.moves.length; i++)
-        {
-            if (opening.moves[i] !== sans[i]) { ok = false; break; }
-        }
-        if (ok) { best = opening.name; bestLen = opening.moves.length; }
-    }
-    return best;
-}
 const sideValue: Record<PieceType, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 
 function formatClock(seconds: number): string
@@ -395,9 +369,9 @@ function render(): void
     applySettings();
 
     $('modeLabel').textContent = game.config.mode === 'bot'
-        ? `Bot · ${LEVELS[game.config.level - 1].name}`
+        ? `Computer · Level ${game.config.level}`
         : game.config.mode === 'online'
-            ? 'Online'
+            ? `Online${state.online.opponentName ? ` · ${state.online.opponentName}` : ''}`
             : `Pass & play${game.config.opponent ? ` · vs ${game.config.opponent}` : ''}`;
 
     renderStatus();
@@ -516,12 +490,13 @@ function seatName(game: Game, side: Side): { name: string; meta: string }
     }
     if (game.config.mode === 'online')
     {
-        if (side === game.human) return { name: 'You', meta: 'Playing ' + sideName(side) };
-        return { name: 'Opponent', meta: 'Playing ' + sideName(side) };
+        const mine = state.cloud.profile?.username || 'You';
+        if (side === game.human) return { name: mine, meta: 'Playing ' + sideName(side) };
+        return { name: state.online.opponentName || 'Opponent', meta: 'Playing ' + sideName(side) };
     }
     if (side === game.human) return { name: 'You', meta: 'Playing ' + sideName(side) };
     const level = LEVELS[game.config.level - 1];
-    return { name: `Bot · ${level.name}`, meta: `Level ${level.level} · ${level.rating}` };
+    return { name: 'Stockfish', meta: `Level ${level.level} · ${level.rating} Elo` };
 }
 
 function displayClocks(game: Game): Clocks
@@ -780,7 +755,6 @@ const GRADE_NAME: Record<Grade, string> = {
     book: 'Book', inaccuracy: 'Inaccuracy', mistake: 'Mistake', miss: 'Miss', blunder: 'Blunder',
 };
 const BAD_GRADES: ReadonlySet<Grade> = new Set(['inaccuracy', 'mistake', 'miss', 'blunder']);
-const REVIEW_GRADES: Grade[] = ['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder'];
 
 /** "1.4" for a normal score, "Mate" once the engine is winning by force. */
 function evalText(cp: number): string
@@ -788,11 +762,6 @@ function evalText(cp: number): string
     if (Math.abs(cp) >= 90000) return cp > 0 ? 'Mate for White' : 'Mate for Black';
     const pawns = Math.max(-99, Math.min(99, cp / 100));
     return `${pawns >= 0 ? '+' : ''}${pawns.toFixed(1)}`;
-}
-
-function lossText(cp: number): string
-{
-    return cp >= 9000 ? 'missed mate' : `-${(cp / 100).toFixed(1)}`;
 }
 
 function renderMoveList(): void
@@ -854,194 +823,446 @@ function renderMoveList(): void
     }
 }
 
-/* ------------------------------------------------------------------ friends */
-
-function escapeHtml(text: string): string
+function escapeText(text: string): string
 {
     return text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] ?? char));
 }
-
-function renderFriends(): void
-{
-    const list = document.getElementById('friendsList');
-    if (!list) return;
-    if (!state.friends.length)
-    {
-        list.innerHTML = '<p class="friends__empty">No friends yet. Add one to start a game in a tap.</p>';
-        return;
-    }
-    list.innerHTML = state.friends.map(friend => `
-        <div class="friend" data-friend="${friend.id}">
-            <span class="friend__avatar">${escapeHtml(friend.name.slice(0, 1).toUpperCase())}</span>
-            <span class="friend__name">${escapeHtml(friend.name)}</span>
-            <button class="btn btn--subtle btn--sm" data-play="${friend.id}">Play</button>
-            <button class="btn btn--ghost btn--sm" data-invite="${friend.id}">Invite</button>
-            <button class="iconbtn iconbtn--sm" data-remove="${friend.id}" aria-label="Remove ${escapeHtml(friend.name)}">×</button>
-        </div>`).join('');
-
-    for (const button of list.querySelectorAll<HTMLButtonElement>('[data-play]'))
-    {
-        const friend = state.friends.find(f => f.id === button.dataset.play);
-        if (!friend) continue;
-        button.addEventListener('click', () =>
-        {
-            unlockAudio();
-            play('click');
-            startGame({ ...state.config, mode: 'friend', opponent: friend.name });
-        });
-    }
-    for (const button of list.querySelectorAll<HTMLButtonElement>('[data-invite]'))
-    {
-        button.addEventListener('click', () =>
-        {
-            unlockAudio();
-            play('click');
-            startHosting('random', state.config.minutes);
-        });
-    }
-    for (const button of list.querySelectorAll<HTMLButtonElement>('[data-remove]'))
-    {
-        const friend = state.friends.find(f => f.id === button.dataset.remove);
-        if (!friend) continue;
-        button.addEventListener('click', () =>
-        {
-            confirmDialog(`Remove ${friend.name}?`, 'They come off this list. Their games are not saved anywhere else.', 'Remove', true, () =>
-            {
-                state.friends = state.friends.filter(f => f.id !== friend.id);
-                saveFriends(state.friends);
-                renderHome();
-            });
-        });
-    }
-}
-
-function openAddFriend(): void
-{
-    const dialog = openDialog(`
-        ${dialogHeader('Add a friend', 'Their name is kept on this device.')}
-        <div class="online__join">
-            <input class="input" id="friendNameInput" type="text" maxlength="24" placeholder="Name" autocomplete="off">
-            <button class="btn btn--primary btn--block" id="friendSave">Add friend</button>
-            <button class="btn btn--ghost btn--block" id="friendCancel">Cancel</button>
-        </div>`, { dimissible: true });
-
-    const input = dialog.querySelector<HTMLInputElement>('#friendNameInput')!;
-    input.focus();
-    const save = (): void =>
-    {
-        const name = input.value.trim();
-        if (!name) { toast('Enter a name'); return; }
-        if (state.friends.some(friend => friend.name.toLowerCase() === name.toLowerCase()))
-        {
-            toast('That friend is already on the list');
-            return;
-        }
-        state.friends = [...state.friends, { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name }];
-        saveFriends(state.friends);
-        closeDialog();
-        renderHome();
-        toast(`${name} added`);
-    };
-    input.addEventListener('keydown', event => { if (event.key === 'Enter') save(); });
-    dialog.querySelector('#friendSave')?.addEventListener('click', save);
-    dialog.querySelector('#friendCancel')?.addEventListener('click', () => closeDialog());
-}
-
-/* ------------------------------------------------------------------ home */
 
 function renderHome(): void
 {
     applySettings();
     const config = state.config;
-
-    for (const button of document.querySelectorAll<HTMLButtonElement>('#modeSeg [data-mode]'))
+    // Home always plays the computer; online and pass-and-play are started elsewhere.
+    if (config.mode !== 'bot')
     {
-        button.classList.toggle('is-on', button.dataset.mode === config.mode);
-        button.setAttribute('aria-selected', String(button.dataset.mode === config.mode));
+        config.mode = 'bot';
+        saveConfig(config);
     }
-    $('botOptions').hidden = config.mode !== 'bot';
-    $('friendOptions').hidden = config.mode !== 'friend';
-    $('onlineOptions').hidden = config.mode !== 'online';
+    const level = LEVELS[config.level - 1];
 
-    $('levelCards').innerHTML = LEVELS.map(level => `
-        <button class="level ${config.level === level.level ? 'is-on' : ''}" data-level="${level.level}">
-            <span class="level__badge">${level.level}</span>
-            <span class="level__name">${level.name}</span>
-            <span class="level__blurb">${level.blurb}</span>
-            <span class="level__rating">${level.rating}</span>
-        </button>`).join('');
-
-    for (const button of $('levelCards').querySelectorAll<HTMLButtonElement>('[data-level]'))
-    {
-        button.addEventListener('click', () =>
-        {
-            state.config.level = Number(button.dataset.level) as BotLevel;
-            saveConfig(state.config);
-            play('click');
-            renderHome();
-        });
-    }
+    const levelValue = document.getElementById('levelValue');
+    if (levelValue) levelValue.textContent = `Level ${level.level}`;
+    const levelElo = document.getElementById('levelElo');
+    if (levelElo) levelElo.textContent = `~${level.rating} Elo`;
+    const slider = document.getElementById('levelSlider') as HTMLInputElement | null;
+    if (slider) slider.value = String(config.level);
 
     for (const button of document.querySelectorAll<HTMLButtonElement>('#sideSeg [data-side]'))
     {
         button.classList.toggle('is-on', button.dataset.side === config.side);
     }
 
-    $('timeChips').innerHTML = TIME_CONTROLS.map(time => `
-        <button class="chip ${config.minutes === time.minutes ? 'is-on' : ''}" data-minutes="${time.minutes}">
-            <span class="chip__label">${time.label}</span>
-            <span class="chip__sub">${time.sub}</span>
-        </button>`).join('');
-
-    for (const button of $('timeChips').querySelectorAll<HTMLButtonElement>('[data-minutes]'))
+    const chips = document.getElementById('timeChips');
+    if (chips)
     {
-        button.addEventListener('click', () =>
+        chips.innerHTML = TIME_CONTROLS.map(time => `
+            <button class="chip ${config.minutes === time.minutes ? 'is-on' : ''}" data-minutes="${time.minutes}">
+                <span class="chip__label">${time.label}</span>
+                <span class="chip__sub">${time.sub}</span>
+            </button>`).join('');
+        for (const button of chips.querySelectorAll<HTMLButtonElement>('[data-minutes]'))
         {
-            state.config.minutes = Number(button.dataset.minutes);
-            saveConfig(state.config);
-            play('click');
-            renderHome();
-        });
+            button.addEventListener('click', () =>
+            {
+                state.config.minutes = Number(button.dataset.minutes);
+                saveConfig(state.config);
+                play('click');
+                renderHome();
+            });
+        }
     }
 
-    ($<HTMLInputElement>('autoFlipSwitch')).checked = config.autoFlip;
-    const slider = $<HTMLInputElement>('levelSlider');
-    if (slider) { slider.value = String(config.level); }
-
-    $('themeRow').innerHTML = THEMES.map(theme => `
-        <button class="theme-dot ${state.settings.theme === theme.id ? 'is-on' : ''}" data-theme="${theme.id}"
-            title="${theme.name}" aria-label="${theme.name} board">
-            <span style="background:${theme.light}"></span><span style="background:${theme.dark}"></span>
-        </button>`).join('');
-
-    for (const button of $('themeRow').querySelectorAll<HTMLButtonElement>('[data-theme]'))
+    const themeRow = document.getElementById('themeRow');
+    if (themeRow)
     {
-        button.addEventListener('click', () =>
+        themeRow.innerHTML = THEMES.map(theme => `
+            <button class="theme-dot ${state.settings.theme === theme.id ? 'is-on' : ''}" data-theme="${theme.id}"
+                title="${theme.name}" aria-label="${theme.name} board">
+                <span style="background:${theme.light}"></span><span style="background:${theme.dark}"></span>
+            </button>`).join('');
+        for (const button of themeRow.querySelectorAll<HTMLButtonElement>('[data-theme]'))
         {
-            state.settings.theme = button.dataset.theme as Settings['theme'];
-            saveSettings(state.settings);
-            play('click');
-            renderHome();
-        });
+            button.addEventListener('click', () =>
+            {
+                state.settings.theme = button.dataset.theme as Settings['theme'];
+                saveSettings(state.settings);
+                play('click');
+                renderHome();
+            });
+        }
     }
 
-    $('soundToggle').innerHTML = icon(state.settings.sound ? 'sound' : 'mute');
-    $('soundToggle').classList.toggle('is-off', !state.settings.sound);
+    const sound = document.getElementById('soundToggle');
+    if (sound)
+    {
+        sound.innerHTML = icon(state.settings.sound ? 'sound' : 'mute');
+        sound.classList.toggle('is-off', !state.settings.sound);
+    }
 
     const saved = savedGame();
-    const resume = $<HTMLButtonElement>('resumeBtn');
-    resume.hidden = !saved;
-    if (saved)
+    const resumeCard = document.getElementById('resumeCard');
+    const resumeText = document.getElementById('resumeText');
+    if (resumeCard && resumeText)
     {
-        const label = saved.config.mode === 'bot' ? 'Bot game' : 'Pass & play';
-        resume.innerHTML = `${icon('play', 18)}<span>Continue ${label} · ${Math.ceil(saved.moves.length / 2)} move${saved.moves.length > 2 ? 's' : ''}</span>`;
+        resumeCard.hidden = !saved;
+        if (saved)
+        {
+            const label = saved.config.mode === 'bot' ? `Computer · Level ${saved.config.level}` : 'Online';
+            const moves = Math.ceil(saved.moves.length / 2);
+            resumeText.textContent = `${label} · ${moves} move${moves === 1 ? '' : 's'}`;
+        }
     }
 
     const stats = loadStats();
-    $('statsLine').textContent = stats.games
-        ? `${stats.games} game${stats.games === 1 ? '' : 's'} · ${stats.wins} won · ${stats.draws} drawn · ${stats.losses} lost · bots run on Stockfish 16`
-        : 'Full rules, pre-moves, arrows, and game review. Bots run on Stockfish 16.';
-    renderFriends();
+    const statsLine = document.getElementById('statsLine');
+    if (statsLine)
+    {
+        statsLine.textContent = stats.games
+            ? `${stats.games} game${stats.games === 1 ? '' : 's'} · ${stats.wins} won · ${stats.draws} drawn · ${stats.losses} lost`
+            : 'Stockfish 16 · pre-moves · arrows · full game review';
+    }
+
+    renderAccount();
+    renderOnline();
+    maybeShowChallenge();
+}
+
+/* ------------------------------------------------------------------ accounts */
+
+function renderAccount(): void
+{
+    const host = document.getElementById('accountArea');
+    if (!host) return;
+    const me = state.cloud.profile;
+    if (!me)
+    {
+        host.innerHTML = '<button class="btn btn--primary btn--sm" id="accountSignIn">Sign in</button>';
+        host.querySelector('#accountSignIn')?.addEventListener('click', () => openAuth());
+        return;
+    }
+    host.innerHTML = `
+        <span class="account__chip">
+            <span class="account__avatar">${escapeText(me.username.slice(0, 1).toUpperCase())}</span>
+            <span class="account__name">${escapeText(me.username)}</span>
+            <span class="account__rating">${me.rating}</span>
+        </span>
+        <button class="btn btn--ghost btn--sm" id="accountSignOut">Sign out</button>`;
+    host.querySelector('#accountSignOut')?.addEventListener('click', () => { void doSignOut(); });
+}
+
+function renderOnline(): void
+{
+    const me = state.cloud.profile;
+    const out = document.getElementById('onlineSignedOut');
+    const inn = document.getElementById('onlineSignedIn');
+    if (out) out.hidden = !!me;
+    if (inn) inn.hidden = !me;
+    if (!me) return;
+
+    const chip = document.getElementById('profileChip');
+    if (chip)
+    {
+        chip.innerHTML = `
+            <span class="me__avatar">${escapeText(me.username.slice(0, 1).toUpperCase())}</span>
+            <span class="me__name">${escapeText(me.username)}</span>
+            <span class="me__rating">${me.rating}</span>`;
+    }
+    renderOnlinePlayers();
+}
+
+function renderOnlinePlayers(): void
+{
+    const host = document.getElementById('playersList');
+    if (!host) return;
+    const players = state.cloud.players;
+    const count = document.getElementById('playersCount');
+    if (count) count.textContent = players.length ? `${players.length} online` : '';
+    if (!players.length)
+    {
+        host.innerHTML = '<p class="players__empty">No one else is online right now.</p>';
+        return;
+    }
+    host.innerHTML = players.map(player => `
+        <div class="player">
+            <span class="player__avatar">${escapeText(player.username.slice(0, 1).toUpperCase())}</span>
+            <span class="player__name">${escapeText(player.username)}</span>
+            <span class="player__rating">${player.rating}</span>
+            <button class="btn btn--primary btn--sm" data-challenge="${player.id}">Challenge</button>
+        </div>`).join('');
+
+    for (const button of host.querySelectorAll<HTMLButtonElement>('[data-challenge]'))
+    {
+        button.addEventListener('click', () =>
+        {
+            const player = players.find(entry => entry.id === button.dataset.challenge);
+            if (player) void challengePlayer(player);
+        });
+    }
+}
+
+function openAuth(): void
+{
+    const dialog = openDialog(`
+        ${dialogHeader('Play online', 'Your username is saved on Checkmate. No email needed.')}
+        <div class="auth">
+            <input class="input" id="authName" type="text" maxlength="16" placeholder="Username" autocomplete="username" spellcheck="false">
+            <input class="input" id="authPass" type="password" maxlength="64" placeholder="Password (6+ characters)" autocomplete="current-password">
+            <p class="auth__error" id="authError"></p>
+            <button class="btn btn--primary btn--block" id="authIn">Sign in</button>
+            <button class="btn btn--subtle btn--block" id="authUp">Create account</button>
+            <button class="btn btn--ghost btn--block" data-close>Cancel</button>
+        </div>`, { dimissible: true });
+
+    const name = dialog.querySelector<HTMLInputElement>('#authName')!;
+    const pass = dialog.querySelector<HTMLInputElement>('#authPass')!;
+    const error = dialog.querySelector<HTMLElement>('#authError')!;
+    const signInBtn = dialog.querySelector<HTMLButtonElement>('#authIn')!;
+    const signUpBtn = dialog.querySelector<HTMLButtonElement>('#authUp')!;
+    dialog.querySelector('[data-close]')?.addEventListener('click', () => closeDialog());
+
+    const run = async (mode: 'in' | 'up'): Promise<void> =>
+    {
+        error.textContent = '';
+        signInBtn.disabled = true;
+        signUpBtn.disabled = true;
+        const result = mode === 'in'
+            ? await signIn(name.value, pass.value)
+            : await signUp(name.value, pass.value);
+        signInBtn.disabled = false;
+        signUpBtn.disabled = false;
+        if (result.error || !result.profile)
+        {
+            error.textContent = result.error ?? 'Could not sign in.';
+            return;
+        }
+        state.cloud.profile = result.profile;
+        startCloud();
+        closeDialog();
+        renderHome();
+        toast(`Signed in as ${result.profile.username}`);
+    };
+
+    signInBtn.addEventListener('click', () => { void run('in'); });
+    signUpBtn.addEventListener('click', () => { void run('up'); });
+    pass.addEventListener('keydown', event => { if (event.key === 'Enter') void run('in'); });
+    name.focus();
+}
+
+async function doSignOut(): Promise<void>
+{
+    state.cloud.stopChallenges?.();
+    state.cloud.stopLobby?.();
+    state.cloud.profile = null;
+    state.cloud.players = [];
+    state.cloud.incoming = [];
+    state.cloud.outgoing = null;
+    state.cloud.outgoingName = '';
+    state.cloud.stopChallenges = null;
+    state.cloud.stopLobby = null;
+    try { await signOut(); } catch { /* already gone */ }
+    renderHome();
+    toast('Signed out');
+}
+
+async function initCloud(): Promise<void>
+{
+    try
+    {
+        const profile = await currentProfile();
+        state.cloud.profile = profile;
+        if (profile) startCloud();
+    }
+    catch
+    {
+        /* offline: the computer and link games still work */
+    }
+    state.cloud.loaded = true;
+    renderHome();
+}
+
+function startCloud(): void
+{
+    const profile = state.cloud.profile;
+    if (!profile) return;
+    state.cloud.stopChallenges?.();
+    state.cloud.stopLobby?.();
+    state.cloud.stopChallenges = watchChallenges(onChallengeRow);
+    state.cloud.stopLobby = joinLobby(profile, players =>
+    {
+        state.cloud.players = players.filter(player => player.id !== profile.id);
+        renderOnlinePlayers();
+    });
+    void pendingIncoming().then(rows =>
+    {
+        for (const row of rows) enqueueChallenge(row);
+        maybeShowChallenge();
+    });
+}
+
+function enqueueChallenge(row: Challenge): void
+{
+    if (!state.cloud.incoming.some(entry => entry.id === row.id)) state.cloud.incoming.push(row);
+}
+
+function onChallengeRow(row: Challenge): void
+{
+    const me = state.cloud.profile;
+    if (!me) return;
+
+    if (row.opponent === me.id)
+    {
+        if (row.status === 'pending')
+        {
+            enqueueChallenge(row);
+            maybeShowChallenge();
+        }
+        else if (row.status === 'cancelled')
+        {
+            state.cloud.incoming = state.cloud.incoming.filter(entry => entry.id !== row.id);
+        }
+        return;
+    }
+
+    if (row.challenger === me.id)
+    {
+        if (row.status === 'accepted' && row.room && !state.online.role)
+        {
+            const name = state.cloud.outgoingName;
+            state.cloud.outgoing = null;
+            state.cloud.outgoingName = '';
+            startJoining(row.room, { opponent: name });
+            toast(`${name || 'Opponent'} accepted — joining the game`);
+        }
+        else if (row.status === 'declined')
+        {
+            const name = state.cloud.outgoingName || 'Player';
+            state.cloud.outgoing = null;
+            state.cloud.outgoingName = '';
+            toast(`${name} declined the challenge`);
+        }
+        else if (row.status === 'cancelled')
+        {
+            state.cloud.outgoing = null;
+        }
+    }
+}
+
+let showingChallenge = false;
+
+function maybeShowChallenge(): void
+{
+    if (state.dialogOpen || state.screen !== 'home' || !state.cloud.incoming.length) return;
+    void showChallenge(state.cloud.incoming[0]);
+}
+
+async function showChallenge(row: Challenge): Promise<void>
+{
+    if (showingChallenge) return;
+    showingChallenge = true;
+    const challenger = await profileById(row.challenger)
+        ?? { id: row.challenger, username: 'A player', rating: 800 };
+    showingChallenge = false;
+    if (!state.cloud.incoming.some(entry => entry.id === row.id)) return;
+    if (state.dialogOpen) return;
+
+    const dialog = openDialog(`
+        ${dialogHeader(`${challenger.username} challenged you`, `${row.minutes ? `${row.minutes} min` : 'No clock'} · ${row.challenger_side === 'w' ? 'They play White' : 'They play Black'}`)}
+        <div class="dialog__actions">
+            <button class="btn btn--primary btn--block" data-accept>Accept</button>
+            <button class="btn btn--subtle btn--block" data-decline>Decline</button>
+        </div>`, { dimissible: false });
+
+    dialog.querySelector('[data-accept]')?.addEventListener('click', () => { void acceptChallenge(row, challenger); });
+    dialog.querySelector('[data-decline]')?.addEventListener('click', () => { void declineChallenge(row); });
+}
+
+async function acceptChallenge(row: Challenge, challenger: Profile): Promise<void>
+{
+    const room = makeCode();
+    const mySide: 'w' | 'b' = row.challenger_side === 'w' ? 'b' : 'w';
+    state.cloud.incoming = state.cloud.incoming.filter(entry => entry.id !== row.id);
+    closeDialog();
+    startHosting(mySide, row.minutes, { code: room, opponent: challenger.username });
+    const result = await answerChallenge(row.id, 'accepted', room);
+    if (result.error)
+    {
+        cleanupOnline();
+        closeDialog();
+        toast(result.error);
+        return;
+    }
+    toast('Challenge accepted — waiting for them to join');
+}
+
+async function declineChallenge(row: Challenge): Promise<void>
+{
+    state.cloud.incoming = state.cloud.incoming.filter(entry => entry.id !== row.id);
+    closeDialog();
+    await answerChallenge(row.id, 'declined');
+    toast('Challenge declined');
+    maybeShowChallenge();
+}
+
+async function challengePlayer(target: Profile | OnlinePlayer): Promise<void>
+{
+    const me = state.cloud.profile;
+    if (!me) { openAuth(); return; }
+    if (target.id === me.id) { toast('That is you.'); return; }
+
+    const minutes = state.config.minutes || 10;
+    const side: 'w' | 'b' = state.config.side === 'b'
+        ? 'b'
+        : state.config.side === 'random'
+            ? (Math.random() < 0.5 ? 'w' : 'b')
+            : 'w';
+    const result = await sendChallenge({ id: target.id, username: target.username, rating: target.rating }, minutes, side);
+    if (result.error) { toast(result.error); return; }
+    state.cloud.outgoing = result.challenge ?? null;
+    state.cloud.outgoingName = target.username;
+    toast(`Challenge sent to ${target.username}`);
+}
+
+async function challengeByName(): Promise<void>
+{
+    const input = document.getElementById('challengeName') as HTMLInputElement | null;
+    const name = input?.value.trim() ?? '';
+    if (!name) { toast('Enter a username'); return; }
+    if (!state.cloud.profile) { openAuth(); return; }
+    const profile = await findProfile(name);
+    if (!profile) { toast('No player with that username'); return; }
+    if (profile.id === state.cloud.profile.id) { toast('That is you.'); return; }
+    if (input) input.value = '';
+    await challengePlayer(profile);
+}
+
+/** Keep a copy of the finished game for the separate review page. */
+function stashReview(game: Game): void
+{
+    localStorage.setItem('checkmate.review.v1', JSON.stringify({
+        config: game.config,
+        startFen: game.startFen,
+        moves: game.plies.map(ply => toUci(ply.move)),
+        clocks: game.clocks,
+        human: game.human,
+        flipped: game.flipped,
+        outcome: game.outcome,
+        done: !!game.outcome,
+        at: Date.now(),
+    }));
+}
+
+function openReviewPage(game: Game): void
+{
+    try
+    {
+        stashReview(game);
+    }
+    catch
+    {
+        toast('Could not open the review page');
+        return;
+    }
+    location.href = 'review.html';
 }
 
 /* ------------------------------------------------------------------ game flow */
@@ -1184,10 +1405,20 @@ function handleNetMessage(message: NetMessage): void
 
     if (message.t === 'bye')
     {
-        state.online.disconnected = true;
-        toast('Opponent left the game');
+        opponentLeft();
         return;
     }
+}
+
+/** The other player left: online chess gives the remaining player the win. */
+function opponentLeft(): void
+{
+    const game = state.game;
+    if (!game || game.config.mode !== 'online' || game.outcome) return;
+    const loser: 'w' | 'b' = other(game.human) as 'w' | 'b';
+    resign(game, loser);
+    render();
+    finish();
 }
 
 function handleNetClose(): void { markDisconnected(); }
@@ -1195,10 +1426,11 @@ function handleNetClose(): void { markDisconnected(); }
 function markDisconnected(): void
 {
     clearOnlineTimers();
-    if (state.game?.config.mode === 'online' && !state.online.disconnected)
+    if (state.online.role && state.game?.config.mode === 'online' && !state.online.disconnected)
     {
         state.online.disconnected = true;
         toast('Opponent disconnected');
+        opponentLeft();
     }
 }
 
@@ -1300,13 +1532,18 @@ function openCreateGame(): void
     });
 }
 
-function startHosting(sideChoice: 'w' | 'b' | 'random', minutes: number): void
+function startHosting(
+    sideChoice: 'w' | 'b' | 'random',
+    minutes: number,
+    options?: { code?: string; opponent?: string; quiet?: boolean },
+): void
 {
     cleanupOnline();
-    const code = makeCode();
+    const code = options?.code ?? makeCode();
     state.online.role = 'host';
     state.online.code = code;
     state.online.waiting = true;
+    state.online.opponentName = options?.opponent ?? '';
 
     const side: 'w' | 'b' = sideChoice === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : sideChoice;
 
@@ -1329,11 +1566,15 @@ function startHosting(sideChoice: 'w' | 'b' | 'random', minutes: number): void
     state.online.handle = handle;
 
     const link = `${location.origin}${location.pathname}?room=${code}`;
+    const quiet = !!options?.quiet;
     const dialog = openDialog(`
-        ${dialogHeader('Waiting for a friend', 'Share this code or link. The game starts when they join.')}
+        ${dialogHeader(
+            quiet ? 'Waiting for your opponent' : 'Waiting for a friend',
+            quiet ? 'The game starts as soon as they join.' : 'Share this code or link. The game starts when they join.',
+        )}
         <div class="online__wait">
-            <div class="online__code">${code}</div>
-            <button class="btn btn--subtle btn--block" id="copyCodeBtn">Copy link</button>
+            ${quiet ? '' : `<div class="online__code">${code}</div>`}
+            ${quiet ? '' : '<button class="btn btn--subtle btn--block" id="copyCodeBtn">Copy link</button>'}
             <button class="btn btn--ghost btn--block" id="cancelHostBtn">Cancel</button>
         </div>`, { dimissible: false });
 
@@ -1421,6 +1662,9 @@ function premoveOptions(from: number): Move[]
     return legalMovesFrom(pos, from);
 }
 
+/** A pre-move fires 0.1 s after the reply lands, so it costs 0.1 s on the clock. */
+const PREMOVE_DELAY_MS = 100;
+
 function queuePremove(move: Move): void
 {
     const pos = clonePosition(currentPosition(state.game));
@@ -1446,6 +1690,15 @@ function playPremove(): void
 function onPremoveTap(sq: number): void
 {
     const game = state.game;
+    const queued = state.premove;
+    // Tapping either end of a queued pre-move clears it.
+    if (queued && state.selected === null && (sq === queued.from || sq === queued.to))
+    {
+        state.premove = null;
+        play('click');
+        render();
+        return;
+    }
     if (state.selected !== null)
     {
         const option = state.targets.find(move => move.to === sq);
@@ -1458,6 +1711,7 @@ function onPremoveTap(sq: number): void
         state.selected = sq;
         state.targets = premoveOptions(sq);
         state.userArrow = null;
+        state.premove = null;
         renderBoard();
         return;
     }
@@ -1573,8 +1827,8 @@ function commitMove(move: Move, byBot: boolean, remote = false): void
         void runCoach(before, move, game);
     }
 
-    // Pre-moves run the moment the opponent's move is on the board.
-    if ((byBot || remote) && !game.outcome) window.setTimeout(() => playPremove(), 90);
+    // Pre-moves run 0.1 s after the opponent's move is on the board.
+    if ((byBot || remote) && !game.outcome) window.setTimeout(() => playPremove(), PREMOVE_DELAY_MS);
 }
 
 async function runCoach(before: Position, played: Move, game: Game): Promise<void>
@@ -1644,6 +1898,7 @@ function finish(): void
 {
     const game = state.game;
     if (!game.outcome) return;
+    try { stashReview(game); } catch { /* storage full: the result still shows */ }
     clearSavedGame();
     if (!state.recorded && game.config.mode === 'bot')
     {
@@ -1864,155 +2119,7 @@ function openPromotion(options: Move[]): void
     }
 }
 
-function isOpeningMove(sans: string[], index: number): boolean
-{
-    for (const opening of OPENINGS)
-    {
-        if (opening.moves.length <= index) continue;
-        if (opening.moves[index] !== sans[index]) continue;
-        let ok = true;
-        for (let i = 0; i < index; i++)
-        {
-            if (opening.moves[i] !== sans[i]) { ok = false; break; }
-        }
-        if (ok) return true;
-    }
-    return false;
-}
 
-async function analyzeGame(game: Game): Promise<void>
-{
-    const total = Math.ceil(game.plies.length / 2);
-    openDialog(`
-        ${dialogHeader('Analyzing…', 'Running the engine on every move.')}
-        <div class="online__wait"><span id="analyzeProgress">0 / ${total}</span></div>`, { dimissible: false });
-
-    const emptyTally = (): Record<Grade, number> => ({
-        brilliant: 0, great: 0, best: 0, excellent: 0, good: 0, book: 0,
-        inaccuracy: 0, mistake: 0, miss: 0, blunder: 0,
-    });
-    const tally: Record<Side, Record<Grade, number>> = { w: emptyTally(), b: emptyTally() };
-    const accuracySum: Record<Side, number> = { w: 0, b: 0 };
-    const accuracyCount: Record<Side, number> = { w: 0, b: 0 };
-    const worst: Array<{ ply: number; san: string; side: Side; loss: number; grade: Grade; best: string | null }> = [];
-    const sans = game.plies.map(ply => ply.san);
-
-    let before = game.startPos;
-    for (let i = 0; i < game.plies.length; i++)
-    {
-        const ply = game.plies[i];
-        const after = clonePosition(before);
-        makeMove(after, ply.move);
-        const isMate = inCheck(after) && !hasLegalMove(after);
-
-        const scores = scoreMoves(before, 3);
-        const best = scores[0] ?? null;
-        const second = scores[1] ?? best;
-        const bestScore = best ? best.score : 0;
-        const played = scores.find(entry =>
-            entry.move.from === ply.move.from
-            && entry.move.to === ply.move.to
-            && entry.move.promo === ply.move.promo);
-        const playedScore = played ? played.score : bestScore;
-        const isBest = playedScore >= bestScore;
-        const gap = best && second ? best.score - second.score : 0;
-        const sacrifice = offeredSacrifice(after, ply.move.to);
-
-        const grade = gradeMove({
-            bestScore,
-            playedScore,
-            gap,
-            isBest,
-            isBook: isOpeningMove(sans, i),
-            sacrifice,
-            isMate,
-        });
-        const loss = Math.max(0, bestScore - playedScore);
-        const accuracy = accuracyFor(bestScore, playedScore);
-        const bestSan = !isBest && best ? toSan(before, best.move) : null;
-
-        ply.review = {
-            grade,
-            loss,
-            best: bestSan,
-            bestUci: best ? toUci(best.move) : null,
-            eval: Math.max(-100000, Math.min(100000, ply.move.c === 'w' ? playedScore : -playedScore)),
-            accuracy,
-        };
-
-        tally[ply.move.c][grade]++;
-        accuracySum[ply.move.c] += accuracy;
-        accuracyCount[ply.move.c]++;
-
-        if (BAD_GRADES.has(grade) && (grade !== 'inaccuracy' || loss > 60))
-        {
-            worst.push({ ply: i, san: ply.san, side: ply.move.c, loss, grade, best: bestSan });
-        }
-
-        before = after;
-
-        const progress = document.getElementById('analyzeProgress');
-        if (progress) progress.textContent = `${Math.floor(i / 2) + 1} / ${total}`;
-        await new Promise(r => window.setTimeout(r, 0));
-    }
-
-    const human = game.config.mode === 'bot' ? game.human : null;
-    const sideLabel = (side: Side): string =>
-        `${side === 'w' ? 'White' : 'Black'}${human === side ? ' (you)' : ''}`;
-    const accuracyForSide = (side: Side): number =>
-        accuracyCount[side] ? Math.round(accuracySum[side] / accuracyCount[side]) : 0;
-
-    const accuracyCard = (side: Side): string => `
-        <div class="accuracy accuracy--${side}">
-            <span class="accuracy__who">${sideLabel(side)}</span>
-            <span class="accuracy__value">${accuracyForSide(side)}<small>%</small></span>
-            <span class="accuracy__meta">accuracy</span>
-        </div>`;
-
-    const gradeRows = REVIEW_GRADES.map(grade => `
-        <div class="gradegrid__row">
-            <span class="gradegrid__name" style="color:${GRADE_COLOR[grade]}">${GRADE_MARK[grade] || '·'} ${GRADE_NAME[grade]}</span>
-            <b>${tally.w[grade]}</b>
-            <b>${tally.b[grade]}</b>
-        </div>`).join('');
-
-    worst.sort((a, b) => b.loss - a.loss);
-    const worstRows = worst.slice(0, 6).map(entry => `
-        <button class="analysis__move" data-ply="${entry.ply}">
-            <b>${GRADE_MARK[entry.grade]} ${entry.san}</b> <span>${sideLabel(entry.side)} · move ${Math.floor(entry.ply / 2) + 1}</span>
-            <em>${lossText(entry.loss)}${entry.best ? ` · best ${entry.best}` : ''}</em>
-        </button>`).join('');
-
-    closeDialog();
-    render();
-    openDialog(`
-        ${dialogHeader('Game review', `${total} move${total === 1 ? '' : 's'}${openingName(game) ? ` · ${openingName(game)}` : ''}`)}
-        <div class="reviewsummary">${accuracyCard('w')}${accuracyCard('b')}</div>
-        <div class="evalgraph evalgraph--review">${evalGraphSvg(140)}</div>
-        ${worstRows ? `<p class="analysis__title">Key moments</p>${worstRows}` : '<p class="analysis__empty">No mistakes or blunders. Clean game.</p>'}
-        <p class="analysis__title">Moves</p>
-        <div class="gradegrid">
-            <div class="gradegrid__row gradegrid__row--head"><span>Move</span><b>White</b><b>Black</b></div>
-            ${gradeRows}
-        </div>
-        <button class="btn btn--primary btn--block" data-review>Step through the game</button>
-        <button class="btn btn--ghost btn--block" data-close>Done</button>`, { dimissible: true, wide: true });
-
-    document.querySelector('[data-close]')?.addEventListener('click', () => closeDialog());
-    document.querySelector('[data-review]')?.addEventListener('click', () =>
-    {
-        closeDialog();
-        if (game.plies.length) setReview(game.plies.length - 1);
-    });
-    for (const element of document.querySelectorAll<HTMLElement>('[data-ply]'))
-    {
-        element.addEventListener('click', () =>
-        {
-            closeDialog();
-            setReview(Number(element.dataset.ply));
-        });
-    }
-}
 
 function openResult(): void
 {
@@ -2020,15 +2127,17 @@ function openResult(): void
     if (!game.outcome) return;
     const win = outcomeIsWin(game);
     const loss = outcomeIsLoss(game);
-    const headline = game.config.mode === 'bot'
-        ? win ? 'You won' : loss ? 'You lost' : 'Draw'
-        : game.outcome.winner ? `${sideName(game.outcome.winner)} won` : 'Draw';
+    // Always read the result from the player's side, the way a chess site does.
+    const headline = win ? 'You won' : loss ? 'You lost' : 'Draw';
+    const who = game.outcome.winner
+        ? `${sideName(game.outcome.winner)} wins`
+        : 'Nobody wins';
 
     openDialog(`
         <div class="result result--${win ? 'win' : loss ? 'loss' : 'draw'}">
             <div class="result__icon">${icon(win ? 'trophy' : loss ? 'flag' : 'users', 30)}</div>
             <h2 class="result__title">${headline}</h2>
-            <p class="result__reason">${game.outcome.title} · ${resultSentence(game)}</p>
+            <p class="result__reason">${who} · ${game.outcome.title} · ${resultSentence(game)}</p>
             <p class="result__line">${Math.ceil(game.plies.length / 2)} move${Math.ceil(game.plies.length / 2) === 1 ? '' : 's'} · ${game.config.minutes ? `${game.config.minutes} min per side` : 'no clock'}</p>
         </div>
         <div class="result__actions">
@@ -2050,7 +2159,7 @@ function openResult(): void
     overlay.querySelector('[data-analyze]')?.addEventListener('click', () =>
     {
         closeDialog();
-        void analyzeGame(game);
+        openReviewPage(game);
     });
     overlay.querySelector('[data-home]')?.addEventListener('click', () =>
     {
@@ -2137,12 +2246,13 @@ function openJoinGame(prefill?: string): void
     dialog.querySelector('#joinCancel')?.addEventListener('click', () => closeDialog());
 }
 
-function startJoining(code: string): void
+function startJoining(code: string, options?: { opponent?: string }): void
 {
     cleanupOnline();
     state.online.role = 'guest';
     state.online.code = code;
     state.online.waiting = true;
+    state.online.opponentName = options?.opponent ?? '';
 
     const handle = guest(code, {
         onOpen: (connection) =>
@@ -2280,7 +2390,7 @@ function openMenu(): void
     dialog.querySelector('[data-review-game]')?.addEventListener('click', () =>
     {
         closeDialog();
-        void analyzeGame(state.game);
+        openReviewPage(state.game);
     });
     dialog.querySelector('[data-new]')?.addEventListener('click', () =>
     {
@@ -2299,17 +2409,6 @@ function openMenu(): void
 
 function bindHome(): void
 {
-    for (const button of document.querySelectorAll<HTMLButtonElement>('#modeSeg [data-mode]'))
-    {
-        button.addEventListener('click', () =>
-        {
-            const m = button.dataset.mode;
-            state.config.mode = m === 'friend' ? 'friend' : m === 'online' ? 'online' : 'bot';
-            saveConfig(state.config);
-            play('click');
-            renderHome();
-        });
-    }
     for (const button of document.querySelectorAll<HTMLButtonElement>('#sideSeg [data-side]'))
     {
         button.addEventListener('click', () =>
@@ -2321,11 +2420,6 @@ function bindHome(): void
             renderHome();
         });
     }
-    $('autoFlipSwitch').addEventListener('change', event =>
-    {
-        state.config.autoFlip = (event.target as HTMLInputElement).checked;
-        saveConfig(state.config);
-    });
 
     $('levelSlider')?.addEventListener('input', event =>
     {
@@ -2354,11 +2448,17 @@ function bindHome(): void
         play('click');
         openCreateGame();
     });
-    $('joinGameBtn').addEventListener('click', () =>
+    $('joinLinkBtn').addEventListener('click', () =>
     {
         unlockAudio();
         play('click');
         openJoinGame();
+    });
+    $('signInBtn').addEventListener('click', () => openAuth());
+    $('challengeBtn').addEventListener('click', () => { void challengeByName(); });
+    $('challengeName').addEventListener('keydown', event =>
+    {
+        if ((event as KeyboardEvent).key === 'Enter') void challengeByName();
     });
     $('soundToggle').addEventListener('click', () =>
     {
@@ -2368,12 +2468,6 @@ function bindHome(): void
         unlockAudio();
         if (state.settings.sound) play('click');
         renderHome();
-    });
-
-    $('addFriendBtn').addEventListener('click', () =>
-    {
-        play('click');
-        openAddFriend();
     });
 }
 
@@ -2490,6 +2584,14 @@ function bindGame(): void
         });
     });
 
+    $('gameReviewBtn').addEventListener('click', () =>
+    {
+        if (!state.game.plies.length) { toast('Play a move first'); return; }
+        unlockAudio();
+        play('click');
+        openReviewPage(state.game);
+    });
+
     $('reviewLive').addEventListener('click', () => setReview(null));
     $('reviewBack').addEventListener('click', () => setReview(Math.max(0, (state.review ?? state.game.plies.length) - 1)));
     $('reviewNext').addEventListener('click', () =>
@@ -2570,6 +2672,7 @@ function boot(): void
         window.setTimeout(() => openJoinGame(roomParam), 50);
     }
     showScreen('home');
+    void initCloud();
     warmEngine();
     requestAnimationFrame(tick);
     document.addEventListener('pointerdown', () => unlockAudio(), { once: true });

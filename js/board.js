@@ -230,6 +230,7 @@ export class Board {
             this.drawArrow(state.userArrow, 'rgba(243, 199, 79, 0.92)', 'user');
     }
     drawArrow(arrow, colour, name) {
+        const ns = 'http://www.w3.org/2000/svg';
         const from = this.colRow(arrow.from);
         const to = this.colRow(arrow.to);
         const size = this.squareSize();
@@ -237,36 +238,44 @@ export class Board {
         const fy = (from.row + 0.5) * size;
         const tx = (to.col + 0.5) * size;
         const ty = (to.row + 0.5) * size;
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        const length = Math.hypot(tx - fx, ty - fy) || 1;
+        const ux = (tx - fx) / length;
+        const uy = (ty - fy) / length;
+        // Start past the piece's centre and stop short of the target so both stay visible.
+        const tail = Math.min(size * 0.34, length * 0.45);
+        const head = Math.min(size * 0.32, length * 0.45);
+        const sx = fx + ux * tail;
+        const sy = fy + uy * tail;
+        const bx = tx - ux * head;
+        const by = ty - uy * head;
+        const half = size * 0.17;
+        const svg = document.createElementNS(ns, 'svg');
         svg.setAttribute('class', `board__arrow board__arrow--${name}`);
         svg.setAttribute('width', String(size * 8));
         svg.setAttribute('height', String(size * 8));
         svg.style.position = 'absolute';
         svg.style.inset = '0';
         svg.style.pointerEvents = 'none';
-        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        line.setAttribute('x1', String(fx));
-        line.setAttribute('y1', String(fy));
-        line.setAttribute('x2', String(tx));
-        line.setAttribute('y2', String(ty));
+        // A slim body with a tapered head, drawn by hand so the head keeps the same size at any zoom.
+        const line = document.createElementNS(ns, 'line');
+        line.setAttribute('x1', String(sx));
+        line.setAttribute('y1', String(sy));
+        line.setAttribute('x2', String(bx));
+        line.setAttribute('y2', String(by));
         line.setAttribute('stroke', colour);
-        line.setAttribute('stroke-width', String(size * 0.18));
+        line.setAttribute('stroke-width', String(size * 0.115));
         line.setAttribute('stroke-linecap', 'round');
-        line.setAttribute('marker-end', `url(#arrowhead-${name})`);
-        const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-        const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
-        marker.setAttribute('id', `arrowhead-${name}`);
-        marker.setAttribute('markerWidth', '10');
-        marker.setAttribute('markerHeight', '7');
-        marker.setAttribute('refX', '9');
-        marker.setAttribute('refY', '3.5');
-        marker.setAttribute('orient', 'auto');
-        const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
-        poly.setAttribute('points', '0 0, 10 3.5, 0 7');
+        const poly = document.createElementNS(ns, 'polygon');
+        poly.setAttribute('points', [
+            `${tx} ${ty}`,
+            `${bx - uy * half} ${by + ux * half}`,
+            `${bx + uy * half} ${by - ux * half}`,
+        ].join(', '));
         poly.setAttribute('fill', colour);
-        marker.append(poly);
-        defs.append(marker);
-        svg.append(defs, line);
+        poly.setAttribute('stroke', colour);
+        poly.setAttribute('stroke-width', String(size * 0.02));
+        poly.setAttribute('stroke-linejoin', 'round');
+        svg.append(line, poly);
         this.marks.append(svg);
     }
     /* ---------------------------------------------------------------- pointer */
