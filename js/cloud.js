@@ -126,7 +126,7 @@ export async function enterOnline(username) {
         }
     }
     if (await findProfile(name))
-        return { error: 'That name is taken. Pick another one.' };
+        return { error: 'That name belongs to another browser. Pick a different one.' };
     const password = freshPassword();
     const { data, error } = await sb.auth.signUp({
         email: emailFor(name),
@@ -144,7 +144,7 @@ export async function enterOnline(username) {
     });
     if (insertError) {
         await sb.auth.signOut();
-        return { error: insertError.code === '23505' ? 'That name is taken. Pick another one.' : 'Could not save your name.' };
+        return { error: insertError.code === '23505' ? 'That name belongs to another browser. Pick a different one.' : 'Could not save your name.' };
     }
     rememberLogin(name, password);
     return { profile: { id: data.user.id, username: name, rating: 800 } };
