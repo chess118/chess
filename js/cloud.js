@@ -112,12 +112,13 @@ function freshPassword() {
 }
 /**
  * Name-only entry. An existing name on this browser signs back in; a free name starts a player;
- * a name somebody else already claimed on another device is refused.
+ * a name somebody else already claimed needs its password (when one was set).
  */
-export async function enterOnline(username) {
+export async function enterOnline(username, password) {
     const name = username.trim();
     if (!validUsername(name))
         return { error: 'Pick a name with 3–16 letters, numbers or underscores.' };
+    const typed = password?.trim() ?? '';
     const sb = await ready();
     try {
         localStorage.removeItem(SIGNED_OUT_KEY);
@@ -125,20 +126,24 @@ export async function enterOnline(username) {
     }
     catch { /* private mode */ }
     const saved = readLogins()[normalizeUsername(name)];
-    if (saved) {
-        const { data, error } = await sb.auth.signInWithPassword({ email: emailFor(name), password: saved });
+    const secrets = [saved, typed].filter((secret, at, all) => !!secret && all.indexOf(secret) === at);
+    for (const secret of secrets) {
+        const { data, error } = await sb.auth.signInWithPassword({ email: emailFor(name), password: secret });
         if (!error && data.user) {
             const profile = await profileById(data.user.id);
-            if (profile)
+            if (profile) {
+                rememberLogin(name, secret);
                 return { profile };
+            }
         }
     }
-    if (await findProfile(name))
-        return { error: 'That name belongs to another browser. Pick a different one.' };
-    const password = freshPassword();
+    const taken = await findProfile(name);
+    if (taken)
+        return { error: typed ? 'Wrong password for that name.' : 'That name belongs to another browser. Add its password, or pick a different name.' };
+    const secret = typed || freshPassword();
     const { data, error } = await sb.auth.signUp({
         email: emailFor(name),
-        password,
+        password: secret,
         options: { data: { username: name } },
     });
     if (error)
@@ -154,8 +159,25 @@ export async function enterOnline(username) {
         await sb.auth.signOut();
         return { error: insertError.code === '23505' ? 'That name belongs to another browser. Pick a different one.' : 'Could not save your name.' };
     }
-    rememberLogin(name, password);
+    rememberLogin(name, secret);
     return { profile: { id: data.user.id, username: name, rating: 800 } };
+}
+/** Give the signed-in name a password, so it can be used on another device. Optional. */
+export async function setPassword(password) {
+    const clean = password.trim();
+    if (clean.length < 6)
+        return { error: 'Use at least 6 characters.' };
+    const sb = await ready();
+    const { data } = await sb.auth.getSession();
+    if (!data.session?.user)
+        return { error: 'Play online first.' };
+    const { error } = await sb.auth.updateUser({ password: clean });
+    if (error)
+        return { error: authMessage(error.message) };
+    const me = await currentProfile();
+    if (me)
+        rememberLogin(me.username, clean);
+    return {};
 }
 export async function signOut() {
     const me = await currentProfile();

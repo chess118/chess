@@ -9,7 +9,7 @@ import { clonePosition, fromUci, hasLegalMove, inCheck, legalMoves, legalMovesFr
 import { chooseMove, hintMove } from './bot.js';
 import { engineMove, warmEngine } from './engine.js';
 import { openingName } from './openings.js';
-import { answerChallenge, enterOnline, findProfile, joinLobby, pendingIncoming, profileById, restoreSession, sendChallenge, signOut, watchChallenges, } from './cloud.js';
+import { answerChallenge, enterOnline, findProfile, joinLobby, pendingIncoming, profileById, restoreSession, sendChallenge, setPassword, signOut, watchChallenges, } from './cloud.js';
 import { createRng } from './rng.js';
 import { makeCode, host, guest } from './net.js';
 import { LEVELS, THEMES, TIME_CONTROLS, applyTheme, themeOf } from './themes.js';
@@ -774,8 +774,10 @@ function renderAccount() {
         return;
     const me = state.cloud.profile;
     if (!me) {
-        host.innerHTML = '<button class="btn btn--primary btn--sm" id="accountSignIn">Play online</button>';
+        host.innerHTML = `<button class="btn btn--primary btn--sm" id="accountSignIn">Play online</button>
+            <button class="iconbtn iconbtn--sm" id="accountSettings" aria-label="Settings" title="Settings">${icon('menu', 18)}</button>`;
         host.querySelector('#accountSignIn')?.addEventListener('click', () => openAuth());
+        host.querySelector('#accountSettings')?.addEventListener('click', () => openMenu());
         return;
     }
     host.innerHTML = `
@@ -784,8 +786,10 @@ function renderAccount() {
             <span class="account__name">${escapeText(me.username)}</span>
             <span class="account__rating">${me.rating}</span>
         </span>
+        <button class="iconbtn iconbtn--sm" id="accountSettings" aria-label="Settings" title="Settings">${icon('menu', 18)}</button>
         <button class="btn btn--ghost btn--sm" id="accountSignOut">Sign out</button>`;
     host.querySelector('#accountSignOut')?.addEventListener('click', () => { void doSignOut(); });
+    host.querySelector('#accountSettings')?.addEventListener('click', () => openMenu());
 }
 function renderOnline() {
     const me = state.cloud.profile;
@@ -838,11 +842,14 @@ function openAuth() {
         ${dialogHeader('Play online', 'Pick a name — no password or email. Leave it empty to play as a guest.')}
         <div class="auth">
             <input class="input" id="authName" type="text" maxlength="16" placeholder="Your name" autocomplete="nickname" spellcheck="false">
+            <input class="input" id="authPass" type="password" maxlength="64" placeholder="Password (optional)" autocomplete="current-password">
+            <p class="auth__hint">A password is optional. Set one to use the same name on another device.</p>
             <p class="auth__error" id="authError"></p>
             <button class="btn btn--primary btn--block" id="authIn">Play</button>
             <button class="btn btn--ghost btn--block" data-close>Cancel</button>
         </div>`, { dimissible: true });
     const name = dialog.querySelector('#authName');
+    const pass = dialog.querySelector('#authPass');
     const error = dialog.querySelector('#authError');
     const playBtn = dialog.querySelector('#authIn');
     dialog.querySelector('[data-close]')?.addEventListener('click', () => closeDialog());
@@ -850,7 +857,7 @@ function openAuth() {
         error.textContent = '';
         playBtn.disabled = true;
         const typed = name.value.trim() || `Guest${Math.floor(1000 + Math.random() * 9000)}`;
-        const result = await enterOnline(typed);
+        const result = await enterOnline(typed, pass.value.trim() || undefined);
         playBtn.disabled = false;
         if (result.error || !result.profile) {
             error.textContent = result.error ?? 'Could not start online play.';
@@ -864,6 +871,8 @@ function openAuth() {
     };
     playBtn.addEventListener('click', () => { void run(); });
     name.addEventListener('keydown', event => { if (event.key === 'Enter')
+        void run(); });
+    pass.addEventListener('keydown', event => { if (event.key === 'Enter')
         void run(); });
     name.focus();
 }
@@ -1553,13 +1562,14 @@ function commitMove(move, byBot, remote = false) {
     else if (move.capture || move.promo)
         play(evaluateSound(move, false));
     render();
+    // The move goes out even when it ends the game, or the other board never sees the mate.
+    if (game.config.mode === 'online' && !byBot && !remote)
+        sendOnlineMove(move);
     if (game.outcome)
         finish();
     else {
         if (game.config.mode !== 'online')
             saveGame(game);
-        if (game.config.mode === 'online' && !byBot && !remote)
-            sendOnlineMove(move);
         if ((!byBot || game.config.mode === 'friend') && game.config.mode !== 'online')
             maybeBotMove();
         if ((state.settings.coach || state.settings.debug) && game.config.mode !== 'online') {
@@ -1972,9 +1982,19 @@ function startJoining(code, options) {
 }
 function openMenu() {
     const settings = state.settings;
+    const me = state.cloud.profile;
+    const inGame = state.screen === 'game' && state.game.plies.length > 0;
     const dialog = openDialog(`
-        ${dialogHeader('Game settings')}
+        ${dialogHeader('Settings')}
         <div class="menu">
+            ${me ? `<div class="menu__row menu__row--stack">
+                <span class="menu__label">Account · ${escapeText(me.username)}</span>
+                <div class="menu__pass">
+                    <input class="input" id="passInput" type="password" maxlength="64" placeholder="New password (optional)" autocomplete="new-password">
+                    <button class="btn btn--subtle btn--sm" id="passSave">Save</button>
+                </div>
+                <span class="menu__note" id="passNote">A password lets this name work on another device.</span>
+            </div>` : ''}
             <div class="menu__row">
                 <span class="menu__label">Board</span>
                 <div class="menu__themes">
@@ -2031,10 +2051,10 @@ function openMenu() {
                 </span>
             </label>
             <div class="menu__row menu__row--stack">
-                <button class="btn btn--subtle btn--block" data-copy-pgn>${icon('copy', 16)} Copy PGN</button>
+                ${inGame ? `<button class="btn btn--subtle btn--block" data-copy-pgn>${icon('copy', 16)} Copy PGN</button>
                 <button class="btn btn--subtle btn--block" data-copy-fen>${icon('copy', 16)} Copy position (FEN)</button>
-                <button class="btn btn--subtle btn--block" data-review-game>${icon('sparkle', 16)} Game review</button>
-                <button class="btn btn--subtle btn--block" data-new>${icon('sparkle', 16)} New game</button>
+                <button class="btn btn--subtle btn--block" data-review-game>${icon('sparkle', 16)} Game review</button>` : ''}
+                <button class="btn btn--primary btn--block" data-new>${icon('sparkle', 16)} New game</button>
                 <button class="btn btn--ghost btn--block" data-home>${icon('back', 16)} Back to home</button>
             </div>
             <p class="menu__hint">Keys: <b>U</b> undo · <b>H</b> hint · <b>F</b> flip · <b>←</b> <b>→</b> review · right-drag to draw an arrow</p>
@@ -2083,6 +2103,21 @@ function openMenu() {
     });
     dialog.querySelector('[data-copy-pgn]')?.addEventListener('click', () => copyText(toPgn(state.game), 'PGN copied'));
     dialog.querySelector('[data-copy-fen]')?.addEventListener('click', () => copyText(toFen(currentPosition(state.game)), 'Position copied'));
+    const passSave = dialog.querySelector('#passSave');
+    const passInput = dialog.querySelector('#passInput');
+    const passNote = dialog.querySelector('#passNote');
+    passSave?.addEventListener('click', async () => {
+        if (!passInput || !passNote)
+            return;
+        passSave.disabled = true;
+        const result = await setPassword(passInput.value);
+        passSave.disabled = false;
+        passNote.textContent = result.error ?? 'Password saved. This name now works on any device.';
+        if (!result.error) {
+            passInput.value = '';
+            toast('Password saved');
+        }
+    });
     dialog.querySelector('[data-review-game]')?.addEventListener('click', () => {
         closeDialog();
         openReviewPage(state.game);

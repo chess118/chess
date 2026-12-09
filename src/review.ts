@@ -56,12 +56,18 @@ export function gradeMove(input: GradeInput): Grade
 
     if (input.isBook) return 'book';
 
+    // A sacrifice only earns "brilliant" while the engine still likes the position.
+    const sacrificeWorks = input.sacrifice && input.bestScore >= -80;
+
     if (input.isBest)
     {
-        if (input.sacrifice && input.bestScore >= -60 && input.gap >= 150) return 'brilliant';
+        if (sacrificeWorks) return 'brilliant';
         if (input.gap >= 150 && input.bestScore >= -60) return 'great';
         return 'best';
     }
+
+    // Nearly the best move, and it gives material away on purpose.
+    if (sacrificeWorks && input.playedScore >= input.bestScore - 20) return 'brilliant';
 
     // A winning chance was there and the move let it go.
     if (input.bestScore >= 200 && input.playedScore <= 50) return 'miss';

@@ -237,17 +237,29 @@ function renderMoments() {
         host.innerHTML = '';
         return;
     }
-    const worst = analysis.worst.slice(0, 8);
-    if (!worst.length) {
+    const worst = analysis.worst.slice(0, 6);
+    const highlights = [];
+    if (game) {
+        for (let at = 0; at < game.plies.length; at++) {
+            const review = game.plies[at].review;
+            if (review && (review.grade === 'brilliant' || review.grade === 'great')) {
+                highlights.push({ ply: at, san: game.plies[at].san, side: game.plies[at].move.c, loss: 0, grade: review.grade, best: null });
+            }
+        }
+    }
+    if (!worst.length && !highlights.length) {
         host.innerHTML = '<p class="rv__pending">No serious mistakes. Clean game.</p>';
         return;
     }
-    host.innerHTML = worst.map(entry => `
+    const row = (entry) => `
         <button class="rv__moment" data-ply="${entry.ply}">
             <span class="rv__momentmove">${moveNumber(entry.ply)} ${entry.san}</span>
             <span class="rv__momentgrade rv__pill--${entry.grade}">${GRADE_NAME[entry.grade]}</span>
             <span class="rv__momentbest">${entry.best ? `best was ${entry.best}` : ''}</span>
-        </button>`).join('');
+        </button>`;
+    const best = highlights.slice(0, 4).map(row).join('');
+    const bad = worst.map(row).join('');
+    host.innerHTML = best + bad;
     for (const button of host.querySelectorAll('[data-ply]')) {
         button.addEventListener('click', () => { index = Number(button.dataset.ply); drawBoard(); });
     }
