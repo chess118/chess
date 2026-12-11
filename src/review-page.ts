@@ -247,10 +247,11 @@ function renderResult(): void
         return;
     }
     const humanWon = outcome.winner === stored.human;
-    const who = outcome.winner ? `${sideLabel(outcome.winner)} won` : 'Draw';
-    $('rvResult').textContent = `${who} · ${outcome.title}${outcome.detail ? ` · ${outcome.detail}` : ''}`;
+    const humanLost = outcome.winner !== null && !humanWon;
+    const verdict = humanWon ? 'You won' : humanLost ? 'You lost' : 'Draw';
+    $('rvResult').textContent = `${verdict} · ${outcome.title}${outcome.detail ? ` · ${outcome.detail}` : ''}`;
     $('rvResult').classList.toggle('is-win', humanWon);
-    $('rvResult').classList.toggle('is-loss', !!outcome.winner && !humanWon);
+    $('rvResult').classList.toggle('is-loss', humanLost);
 }
 
 function renderAccuracy(): void

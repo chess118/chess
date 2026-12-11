@@ -431,6 +431,43 @@ button { font-family: inherit; }
 .ctl:disabled { opacity: 0.32; cursor: default; }
 .ctl:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
 
+.chat { display: flex; flex-direction: column; gap: 6px; }
+.chat__log {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 108px;
+    overflow-y: auto;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    font-size: 12.5px;
+    scrollbar-width: thin;
+    scrollbar-color: #4b4842 transparent;
+}
+.chat__line { margin: 0; line-height: 1.35; overflow-wrap: anywhere; }
+.chat__line--me { color: var(--muted); text-align: right; }
+.chat__line--them { color: var(--ink); }
+.chat__form { display: flex; gap: 6px; }
+.chat__input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    text-transform: none;
+    letter-spacing: normal;
+    text-align: left;
+    outline: none;
+}
+.chat__input:focus { border-color: var(--gold); }
+.chat__input::placeholder { color: var(--dim); }
+
 .reviewbar {
     display: flex;
     align-items: center;

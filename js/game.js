@@ -202,6 +202,12 @@ export function resign(game, loser) {
     game.outcome = result;
     return result;
 }
+/** Both players shook hands on a draw. */
+export function agreeDraw(game) {
+    const result = outcome('agreement', null, 'Both players agreed to a draw');
+    game.outcome = result;
+    return result;
+}
 export function flag(game, loser) {
     const drawish = positionOutcome(currentPosition(game))?.kind === 'insufficient';
     const result = drawish

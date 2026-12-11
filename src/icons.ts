@@ -14,6 +14,7 @@ const PATHS: Record<string, string> = {
     sound: '<path d="M4 9.5h3.5L12 5.5v13L7.5 14.5H4z"/><path d="M16 9a4.5 4.5 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/>',
     mute: '<path d="M4 9.5h3.5L12 5.5v13L7.5 14.5H4z"/><path d="M16.5 9.5l4 5M20.5 9.5l-4 5"/>',
     users: '<circle cx="9" cy="8" r="3.2"/><path d="M2.8 19.5c0-3.2 2.8-5.2 6.2-5.2s6.2 2 6.2 5.2"/><path d="M16.5 5.4a3.2 3.2 0 0 1 0 6.2"/><path d="M18 14.6c2 .5 3.4 1.9 3.4 3.6"/>',
+    handshake: '<path d="M7.5 13.5L4 10a2 2 0 0 1 0-2.8l3-3 4 4"/><path d="M16.5 13.5L20 10a2 2 0 0 0 0-2.8l-3-3-4 4"/><path d="M7.5 13.5l2.2 2.2a2 2 0 0 0 2.8 0l.8-.8 2 2a1.6 1.6 0 0 0 2.3-2.3"/><path d="M5.5 15.5l1.5 1.5"/><path d="M18.5 15.5L17 17"/>',
     robot: '<rect x="4" y="7.5" width="16" height="12" rx="3"/><path d="M12 3.5v4"/><circle cx="9.2" cy="13" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="13" r="1.2" fill="currentColor" stroke="none"/><path d="M9.5 16.5h5"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
     play: '<path d="M7 4.5l13 7.5-13 7.5z" stroke-linejoin="round"/>',

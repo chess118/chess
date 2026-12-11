@@ -171,9 +171,18 @@
                     <span class="evalbar__label" id="evalLabel">0.0</span>
                 </div>
 
+                <div class="chat" id="chatPanel" hidden>
+                    <div class="chat__log" id="chatLog" aria-live="polite"></div>
+                    <form class="chat__form" id="chatForm">
+                        <input class="chat__input" id="chatInput" type="text" maxlength="240" placeholder="Message your opponent" autocomplete="off" spellcheck="false" aria-label="Message your opponent">
+                        <button class="btn btn--subtle btn--sm" type="submit">Send</button>
+                    </form>
+                </div>
+
                 <div class="controls">
                     <button class="ctl" id="undoBtn"><span>Undo</span></button>
                     <button class="ctl" id="hintBtn"><span>Hint</span></button>
+                    <button class="ctl" id="drawBtn"><span>Draw</span></button>
                     <button class="ctl" id="flipBtn"><span>Flip</span></button>
                     <button class="ctl" id="resignBtn"><span>Resign</span></button>
                 </div>

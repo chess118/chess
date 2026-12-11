@@ -4,7 +4,7 @@
  * One state object, one render pass: every handler changes something in `state` and then calls
  * `render()`. That keeps selection, review, the bot's turn and the clock from ever disagreeing.
  */
-import { applyMove, canUndo, clearSavedGame, createGame, currentIds, currentPosition, findPremove, flag, isHumanTurn, lastMove, loadConfig, loadSettings, loadStats, recordResult, resign, restoreGame, saveConfig, saveGame, saveSettings, savedGame, toPgn, turn, undo, } from './game.js';
+import { agreeDraw, applyMove, canUndo, clearSavedGame, createGame, currentIds, currentPosition, findPremove, flag, isHumanTurn, lastMove, loadConfig, loadSettings, loadStats, recordResult, resign, restoreGame, saveConfig, saveGame, saveSettings, savedGame, toPgn, turn, undo, } from './game.js';
 import { clonePosition, fromUci, hasLegalMove, inCheck, legalMoves, legalMovesFrom, makeMove, other, positionFromFen, START_FEN, toFen, toSan, toUci, } from './rules.js';
 import { chooseMove, hintMove } from './bot.js';
 import { engineMove, warmEngine } from './engine.js';
@@ -64,6 +64,7 @@ const state = {
         disconnected: false,
         waiting: false,
         opponentName: '',
+        chat: [],
     },
 };
 let worker = null;
@@ -289,6 +290,7 @@ function render() {
     renderReviewGraph();
     renderReviewHud();
     renderMoveList();
+    renderChat();
     renderDebug();
 }
 function renderStatus() {
@@ -587,6 +589,7 @@ function renderControls() {
     const buttons = [
         { id: 'undoBtn', label: 'Undo', icon: 'undo', enabled: canUndo(game) && !state.thinking },
         { id: 'hintBtn', label: 'Hint', icon: 'bulb', enabled: interactive() },
+        { id: 'drawBtn', label: 'Draw', icon: 'handshake', enabled: !game.outcome },
         { id: 'flipBtn', label: 'Flip', icon: 'flip', enabled: true },
         { id: 'resignBtn', label: 'Resign', icon: 'flag', enabled: !game.outcome },
     ];
@@ -600,6 +603,10 @@ function renderControls() {
     const hint = document.getElementById('hintBtn');
     if (hint)
         hint.hidden = game.config.mode !== 'bot';
+    // A draw can only be agreed with another person, so the button is online-only.
+    const draw = document.getElementById('drawBtn');
+    if (draw)
+        draw.hidden = game.config.mode !== 'online';
     const review = $('reviewBar');
     if (state.review === null) {
         review.hidden = true;
@@ -678,6 +685,23 @@ function renderMoveList() {
         banner.hidden = true;
         banner.innerHTML = '';
     }
+}
+function renderChat() {
+    const panel = document.getElementById('chatPanel');
+    if (!panel)
+        return;
+    const online = state.game.config.mode === 'online';
+    panel.hidden = !online;
+    if (!online)
+        return;
+    const log = $('chatLog');
+    log.replaceChildren(...state.online.chat.map(line => {
+        const el = document.createElement('p');
+        el.className = `chat__line chat__line--${line.from}`;
+        el.textContent = line.text;
+        return el;
+    }));
+    log.scrollTop = log.scrollHeight;
 }
 function escapeText(text) {
     return text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] ?? char));
@@ -1127,6 +1151,7 @@ function cleanupOnline() {
     state.online.handle = null;
     state.online.disconnected = false;
     state.online.waiting = false;
+    state.online.chat = [];
 }
 function startGame(config) {
     // The friend's name belongs to this game, not to the home screen's saved defaults.
@@ -1155,6 +1180,7 @@ function startOnlineGame(humanSide, minutes) {
     state.game = createGame(config, START_FEN, humanSide);
     state.game.flipped = humanSide === 'b';
     resetGameFlags();
+    state.online.chat = [];
     clearOnlineTimers();
     resetOnlineWatchdog();
     onlinePingTimer = window.setInterval(() => {
@@ -1212,6 +1238,55 @@ function handleNetMessage(message) {
         onlineDoRematch();
         return;
     }
+    if (message.t === 'draw-offer') {
+        if (game.outcome)
+            return;
+        const dialog = openDialog(`
+            ${dialogHeader('Draw offered', 'Your opponent offers a draw.')}
+            <div class="dialog__actions">
+                <button class="btn btn--primary btn--block" data-accept>Accept draw</button>
+                <button class="btn btn--subtle btn--block" data-decline>Keep playing</button>
+            </div>`, { dimissible: true });
+        dialog.querySelector('[data-accept]')?.addEventListener('click', () => {
+            closeDialog();
+            const conn = state.online.connection;
+            if (conn)
+                conn.send({ t: 'draw-accept' });
+            if (state.game !== game || game.outcome)
+                return;
+            agreeDraw(game);
+            render();
+            finish();
+        });
+        dialog.querySelector('[data-decline]')?.addEventListener('click', () => {
+            closeDialog();
+            const conn = state.online.connection;
+            if (conn)
+                conn.send({ t: 'draw-decline' });
+        });
+        return;
+    }
+    if (message.t === 'draw-accept') {
+        if (game.outcome)
+            return;
+        agreeDraw(game);
+        render();
+        finish();
+        return;
+    }
+    if (message.t === 'draw-decline') {
+        toast('Draw offer declined');
+        return;
+    }
+    if (message.t === 'chat') {
+        const text = message.text.slice(0, 240).trim();
+        if (!text)
+            return;
+        state.online.chat.push({ from: 'them', text });
+        renderChat();
+        toast(`Opponent: ${text.length > 48 ? `${text.slice(0, 47)}…` : text}`);
+        return;
+    }
     if (message.t === 'bye') {
         opponentLeft();
         return;
@@ -1263,7 +1338,9 @@ function onlineDoRematch() {
     state.config = { ...config };
     state.game = createGame(config, START_FEN, humanSide);
     state.game.flipped = humanSide === 'b';
+    state.online.chat = [];
     resetGameFlags();
+    closeDialog();
     showScreen('game');
     render();
 }
@@ -2245,11 +2322,23 @@ function bindGame() {
         play('click');
         render();
     });
+    $('drawBtn').addEventListener('click', () => {
+        const game = state.game;
+        if (game.outcome || game.config.mode !== 'online')
+            return;
+        const conn = state.online.connection;
+        if (!conn)
+            return;
+        conn.send({ t: 'draw-offer' });
+        play('click');
+        toast('Draw offer sent');
+    });
     $('resignBtn').addEventListener('click', () => {
         const game = state.game;
         if (game.outcome)
             return;
-        const loser = game.config.mode === 'bot' ? game.human : turn(game);
+        // Online, the player at this keyboard resigns, even when it is the opponent's turn.
+        const loser = game.config.mode === 'friend' ? turn(game) : game.human;
         confirmDialog('Resign?', game.config.mode === 'bot'
             ? 'The bot takes the win.'
             : game.config.mode === 'online'
@@ -2266,6 +2355,20 @@ function bindGame() {
         });
     });
     $('menuBtn').addEventListener('click', openMenu);
+    document.getElementById('chatForm')?.addEventListener('submit', event => {
+        event.preventDefault();
+        const input = $('chatInput');
+        const text = input.value.trim().slice(0, 240);
+        if (!text || state.game.config.mode !== 'online')
+            return;
+        const conn = state.online.connection;
+        if (!conn)
+            return;
+        conn.send({ t: 'chat', text });
+        state.online.chat.push({ from: 'me', text });
+        input.value = '';
+        renderChat();
+    });
     document.getElementById('analyzeBtn')?.addEventListener('click', () => {
         const game = state.game;
         const fen = toFen(currentPosition(game));
@@ -2348,6 +2451,7 @@ function paintStaticIcons() {
     const controls = [
         ['undoBtn', 'undo'],
         ['hintBtn', 'bulb'],
+        ['drawBtn', 'handshake'],
         ['flipBtn', 'flip'],
         ['resignBtn', 'flag'],
     ];

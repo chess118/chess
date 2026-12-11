@@ -341,6 +341,14 @@ export function resign(game: Game, loser: Side): Outcome
     return result;
 }
 
+/** Both players shook hands on a draw. */
+export function agreeDraw(game: Game): Outcome
+{
+    const result = outcome('agreement', null, 'Both players agreed to a draw');
+    game.outcome = result;
+    return result;
+}
+
 export function flag(game: Game, loser: Side): Outcome
 {
     const drawish = positionOutcome(currentPosition(game))?.kind === 'insufficient';

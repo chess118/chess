@@ -10,6 +10,10 @@ export type NetMessage =
     | { t: 'resign' }
     | { t: 'flag'; loser: 'w' | 'b' }
     | { t: 'rematch' }
+    | { t: 'draw-offer' }
+    | { t: 'draw-accept' }
+    | { t: 'draw-decline' }
+    | { t: 'chat'; text: string }
     | { t: 'bye' }
     | { t: 'ping' };
 
